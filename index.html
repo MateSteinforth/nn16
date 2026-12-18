@@ -65,57 +65,73 @@
       <div class="enc" id="enc-sens" data-color="green"><div class="enc-knob"><span class="enc-mark"></span></div><span class="enc-label">sens</span><output class="enc-val"></output></div>
       <div class="enc" id="enc-guide" data-color="white"><div class="enc-knob"><span class="enc-mark"></span></div><span class="enc-label">guide</span><output class="enc-val"></output></div>
       <div class="enc" id="enc-tone" data-color="orange"><div class="enc-knob"><span class="enc-mark"></span></div><span class="enc-label">tone</span><output class="enc-val"></output></div>
+      <div class="enc" id="enc-simplify" data-color="black"><div class="enc-knob"><span class="enc-mark"></span></div><span class="enc-label">simplify</span><output class="enc-val"></output></div>
+      <div class="enc" id="enc-vol" data-color="grey"><div class="enc-knob"><span class="enc-mark"></span></div><span class="enc-label">volume</span><output class="enc-val"></output></div>
     </div>
 
-    <div class="cell fader-cell">
-      <div class="cell-label">simplify <output id="simplify-val"></output></div>
-      <input type="range" class="fader" id="simplify" min="0" max="1" step="0.01" aria-label="Simplify">
-      <div class="fader-scale"><span>swarm</span><span>calm</span></div>
-      <div class="cell-label vol-label">volume</div>
-      <input type="range" class="fader fader-thin" id="vol" min="0" max="1" step="0.01" aria-label="Volume">
-    </div>
-  </section>
-
-  <section class="panel panel-2">
     <div class="cell">
       <div class="cell-label">root</div>
       <div class="keyboard" id="keyboard"></div>
     </div>
 
-    <div class="cell">
+    <div class="cell scale-cell">
       <div class="cell-label">scale</div>
       <div class="row">
         <button class="key key-small" id="scale-prev" aria-label="Previous scale">◀</button>
         <div class="lcd" id="scale-name">—</div>
         <button class="key key-small" id="scale-next" aria-label="Next scale">▶</button>
       </div>
-    </div>
-
-    <div class="cell">
       <div class="cell-label">octave</div>
       <div class="row">
         <button class="key key-small" id="oct-down" aria-label="Octave down">−</button>
-        <div class="lcd lcd-short" id="oct-val">0</div>
+        <div class="lcd" id="oct-val">0</div>
         <button class="key key-small" id="oct-up" aria-label="Octave up">+</button>
       </div>
     </div>
 
-
     <div class="cell midi-cell">
       <div class="cell-label">midi out</div>
       <div class="row">
-        <button class="key key-small toggle" id="midi-enable" aria-pressed="false">enable<i class="kled"></i></button>
+        <button class="key key-small toggle" id="midi-enable" aria-pressed="false">on<i class="kled"></i></button>
         <select id="midi-out" class="sel" aria-label="MIDI output port" disabled><option value="">no port</option></select>
       </div>
+      <div class="cell-label ch-labels"><span>lead</span><span>bass</span><span>pad</span></div>
       <div class="row row-tight">
-        <label class="mini">lead ch <select id="ch-lead" class="sel sel-ch"></select></label>
-        <label class="mini">bass ch <select id="ch-bass" class="sel sel-ch"></select></label>
-        <label class="mini">pad ch <select id="ch-pad" class="sel sel-ch"></select></label>
+        <select id="ch-lead" class="sel sel-ch" aria-label="Lead MIDI channel" title="lead channel"></select>
+        <select id="ch-bass" class="sel sel-ch" aria-label="Bass MIDI channel" title="bass channel"></select>
+        <select id="ch-pad" class="sel sel-ch" aria-label="Pad MIDI channel" title="pad channel"></select>
       </div>
     </div>
   </section>
-
 </main>
+
+<article class="about" id="about">
+  <div class="about-head">
+    <span class="about-mark">NN-16</span>
+    <span class="about-kicker">an experiment in listening to a neural network</span>
+  </div>
+  <div class="about-cols">
+    <section>
+      <h2>01 · what you see</h2>
+      <p>A small image-recognition network, MobileNet, watches your camera. It was trained on a million photos to name what it sees, from <i>banana</i> to <i>bow tie</i>. Its five best guesses are listed on the left, and the top one scrolls across the background.</p>
+      <p>In the middle are four of its hidden layers, from early to deep. Each dot is a channel: a learned feature detector that lights up when it finds its pattern.</p>
+    </section>
+    <section>
+      <h2>02 · what you hear</h2>
+      <p>NN-16 ignores the answer and listens to the thinking. Each channel of the selected layer becomes one note in a scale. When a channel fires above its usual level, its note plays. Your movement opens the gate, the bass follows the chord, and soft pad chords hold the harmony.</p>
+      <p>Click a layer to listen to it. Early layers react to edges and contrast, have few channels and play sparse, simple lines. The deepest layer reacts to objects, has the most channels and plays dense chords.</p>
+    </section>
+    <section>
+      <h2>03 · why</h2>
+      <p>Neural networks are usually explained through their output: a label and a percentage. The interesting part is everything in between. This is not a precise instrument. It is an unusual way to watch and hear a network’s internal workings, and to notice how each layer sees the same moment differently.</p>
+      <p>Everything runs in your browser. The video never leaves your device. MIDI out lets you play your own synths with it.</p>
+    </section>
+  </div>
+  <footer class="about-foot">
+    <span>TensorFlow.js · MobileNet v1 0.25 · three.js · Web Audio · Web MIDI</span>
+    <a href="https://github.com/MateSteinforth/nn16">source on github</a>
+  </footer>
+</article>
 
 <script type="importmap">{ "imports": { "three": "./vendor/three/build/three.module.min.js" } }</script>
 <script src="vendor/tf.min.js"></script>

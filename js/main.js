@@ -254,7 +254,6 @@ function apply() {
   net.setSource(P.source);
   $('#scale-name').textContent = SCALES[P.scale][0];
   $('#oct-val').textContent = (P.octave > 0 ? '+' : '') + P.octave;
-  $('#simplify-val').textContent = `${Math.round(P.simplify * 100)}%`;
   $('#audio').setAttribute('aria-pressed', P.audio);
   $('#bass').setAttribute('aria-pressed', P.bass);
   $('#pad').setAttribute('aria-pressed', P.pad);
@@ -279,12 +278,8 @@ setupKnob($('#enc-sens'), { min: 0, max: 1, step: 0.01, value: P.sens, def: DEFA
 setupKnob($('#enc-guide'), { min: 0, max: 1, step: 0.01, value: P.guide, def: DEFAULTS.guide, format: (v) => `${Math.round(v * 100)}`, onChange: (v) => { P.guide = v; apply(); } });
 setupKnob($('#enc-tone'), { min: 0, max: 1, step: 0.01, value: P.tone, def: DEFAULTS.tone, format: (v) => `${Math.round(v * 100)}`, onChange: (v) => { P.tone = v; apply(); } });
 
-const simp = $('#simplify');
-simp.value = P.simplify;
-simp.addEventListener('input', () => { P.simplify = +simp.value; apply(); });
-const vol = $('#vol');
-vol.value = P.vol;
-vol.addEventListener('input', () => { P.vol = +vol.value; apply(); });
+setupKnob($('#enc-simplify'), { min: 0, max: 1, step: 0.01, value: P.simplify, def: DEFAULTS.simplify, format: (v) => `${Math.round(v * 100)}`, onChange: (v) => { P.simplify = v; apply(); } });
+setupKnob($('#enc-vol'), { min: 0, max: 1, step: 0.01, value: P.vol, def: DEFAULTS.vol, format: (v) => `${Math.round(v * 100)}`, onChange: (v) => { P.vol = v; apply(); } });
 
 // root keyboard: one octave, white + black keys
 (function buildKeyboard() {

@@ -401,10 +401,21 @@ let stream = null, skipMotion = 0;
 const isTouch = navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
 let facing = 'user', camIdx = 0, cams = [], mirror = true;
 
-function camConstraints() {
+const isBack = (d) => /back|rear|environment|r\u00fcck|arri|tr\u00e1s|tras|posterior/i.test(d.label);
+// the camera to open: on phones the plain front / back camera (labels are
+// known after permission), on desktop the device at camIdx
+function pickCam() {
+  if (!cams.length || !cams[0].label) return null;
+  if (!isTouch) return cams[camIdx] || null;
+  const list = cams.filter((d) => (facing === 'environment') === isBack(d));
+  // prefer the plain wide camera over ultra-wide / tele / dual
+  return list.find((d) => !/ultra|tele|dual|triple/i.test(d.label)) || list[0] || null;
+}
+function camConstraints(exactFacing = false) {
   const v = { width: { ideal: 640 }, height: { ideal: 480 } };
-  if (!isTouch && cams[camIdx]) v.deviceId = { exact: cams[camIdx].deviceId };
-  else v.facingMode = { ideal: facing };
+  const d = pickCam();
+  if (d) v.deviceId = { exact: d.deviceId };
+  else v.facingMode = exactFacing ? { exact: facing } : facing;
   return { video: v, audio: false };
 }
 
@@ -416,6 +427,10 @@ async function listCams() {
   const id = cur && cur.getSettings().deviceId;
   const i = cams.findIndex((d) => d.deviceId === id);
   if (i >= 0) camIdx = i;
+  if (isTouch && cur) {
+    const fm = cur.getSettings().facingMode;
+    facing = fm ? (fm === 'environment' ? 'environment' : 'user') : isBack(cur) ? 'environment' : 'user';
+  }
   $('#flip').hidden = $('#flip-cap').hidden = cams.length < 2;
 }
 
@@ -434,20 +449,23 @@ async function flipCamera() {
     if (isTouch) facing = facing === 'user' ? 'environment' : 'user';
     else camIdx = (camIdx + 1) % Math.max(1, cams.length);
     if (stream) stream.getTracks().forEach((t) => t.stop());
+    video.srcObject = null;
     stream = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia(camConstraints());
+      stream = await navigator.mediaDevices.getUserMedia(camConstraints(true));
     } catch (e) {
       console.warn(e);
       ({ facing, camIdx } = prev);
       stream = await navigator.mediaDevices.getUserMedia(camConstraints());
     }
+    await listCams();
     video.srcObject = stream;
     await video.play();
     updateMirror();
     skipMotion = 3;
     const t = stream.getVideoTracks()[0];
-    status(`camera · ${t.getSettings().facingMode === 'environment' ? 'back' : t.label || 'front'}`.toLowerCase());
+    status(`camera · ${t.label || facing}`.toLowerCase());
+    ovMsg('');
   } catch (e) {
     console.warn(e);
     await setInput('mouse');

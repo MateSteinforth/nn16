@@ -79,6 +79,7 @@ export class Viz {
 
   layout(layers, n = 16) {
     const W = this.W, H = this.H;
+    if (!this.network && H > W * 1.1) return this.layoutPortrait(layers, n);
     const pad = 16, top = 34, bot = H - 30;
     // thumbnail (0.75·w) + maps (≈0.25·w) + top-5 block must fit the height
     const inW = Math.max(90, Math.min(200, W * 0.16, (bot - top - 168) / 1.25));
@@ -108,9 +109,37 @@ export class Viz {
     // or the panel boundaries (3D mode, where 2D stubs bridge the gap)
     const inPts = Array.from({ length: 5 }, (_, i) => [this.network ? inX + inW : midX0, inY + (thH * (i + 0.5)) / 5]);
     const outPts = Array.from({ length: n }, (_, k) => [this.network ? outX - 40 : midX1, rowY(k)]);
+    const fmY = inY + thH + 18;
     return {
       W, H, pad, top, bot, inW, thH, fmS, inX, inY, outX, rollX0, rollX1, rTop, rBot, rowH, rowY, bassY,
       n, nL, colX, nodeY, counts, inPts, outPts, mid: { x0: midX0, x1: midX1, y0: top - 6, y1: bot + 4 },
+      fmX: inX, fmY, clsX: inX, clsY: fmY + fmS + 50, clsW: inW,
+    };
+  }
+
+  // Phone / portrait: input + top-5 on top, network in the middle (flowing
+  // downward in 3D), notes as columns at the bottom with time falling down.
+  layoutPortrait(layers, n) {
+    const W = this.W, H = this.H, pad = 12;
+    const bandH = Math.round(Math.max(110, Math.min(190, H * 0.24)));
+    const inW = bandH - 2 * pad - 10, thH = inW, inX = pad, inY = pad;
+    const clsX = inX + inW + 14, clsW = W - pad - clsX, clsY = inY + 8;
+    const fmY = clsY + 4 * 19 + 18;
+    const fmS = Math.min((clsW - 9) / 4, bandH - 6 - fmY);
+    const outH = Math.round(Math.max(150, Math.min(280, H * 0.32)));
+    const oy0 = H - outH;
+    const laneW = (W - 2 * pad) / (n + 1.6);
+    const colXk = (k) => pad + (k + 0.5) * laneW;
+    const my0 = oy0 + 10, mh = 18;
+    const q = Math.max(3, Math.min(10, laneW * 0.7));
+    const ry0 = my0 + mh + q + 8, ry1 = H - 24;
+    const inPts = Array.from({ length: 5 }, (_, i) => [inX + (inW * (i + 0.5)) / 5, bandH]);
+    const outPts = Array.from({ length: n }, (_, k) => [colXk(k), oy0]);
+    return {
+      portrait: true, W, H, pad, n, inX, inY, inW, thH, fmX: clsX, fmY, fmS, clsX, clsY, clsW,
+      bandH, oy0, laneW, colXk, bassX0: pad + (n + 0.4) * laneW, bassX1: W - pad, my0, mh, q, ry0, ry1,
+      inPts, outPts, counts: [5, ...layers.map((L) => L.act.length), n],
+      mid: { x0: 0, x1: W, y0: bandH, y1: oy0, vertical: true },
     };
   }
 
@@ -118,10 +147,12 @@ export class Viz {
     const g = this.g, W = this.W, H = this.H;
     if (!W || !H) return;
     const layers = S.layers;
+    const Lo = this.layout(layers, S.nNotes || 16);
     const {
       pad, top, bot, inW, thH, fmS, inX, inY, outX, rollX0, rollX1, rTop, rBot, rowH, rowY, bassY,
-      n, nL, colX, nodeY, counts, inPts, mid,
-    } = this.layout(layers, S.nNotes || 16);
+      n, nL, colX, nodeY, counts, inPts, mid, fmX, fmY, clsX, clsY, clsW,
+    } = Lo;
+    const PT = !!Lo.portrait;
     const now = S.now;
 
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -133,13 +164,28 @@ export class Viz {
       const d = this.dpr;
       g.clearRect(0, 0, this.c.width, this.c.height);
       g.fillStyle = 'rgba(10,10,10,0.62)';
-      g.fillRect(0, 0, Math.round(mid.x0 * d), this.c.height);
-      g.fillRect(Math.round(mid.x1 * d), 0, this.c.width - Math.round(mid.x1 * d), this.c.height);
+      if (PT) {
+        g.fillRect(0, 0, this.c.width, Math.round(mid.y0 * d));
+        g.fillRect(0, Math.round(mid.y1 * d), this.c.width, this.c.height - Math.round(mid.y1 * d));
+      } else {
+        g.fillRect(0, 0, Math.round(mid.x0 * d), this.c.height);
+        g.fillRect(Math.round(mid.x1 * d), 0, this.c.width - Math.round(mid.x1 * d), this.c.height);
+      }
     }
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.font = FONT;
     g.textBaseline = 'middle';
-    if (!this.network) {
+    if (PT) {
+      g.fillStyle = '#1d1d1d';
+      g.fillRect(0, Math.round(mid.y0), this.W, 1);
+      g.fillRect(0, Math.round(mid.y1), this.W, 1);
+      g.fillStyle = `rgba(244,243,238,${0.15 + 0.5 * S.gate})`;
+      for (const [x] of inPts) g.fillRect(Math.round(x), inY + thH + 12, 1, mid.y0 - inY - thH - 12);
+      for (let k = 0; k < n; k++) {
+        g.fillStyle = S.out[k] > S.thr ? 'rgba(255,91,26,.8)' : `rgba(244,243,238,${0.08 + 0.4 * S.out[k]})`;
+        g.fillRect(Math.round(Lo.colXk(k)), mid.y1, 1, Lo.my0 - mid.y1);
+      }
+    } else if (!this.network) {
       g.fillStyle = '#1d1d1d';
       g.fillRect(Math.round(mid.x0), mid.y0, 1, mid.y1 - mid.y0);
       g.fillRect(Math.round(mid.x1), mid.y0, 1, mid.y1 - mid.y0);
@@ -222,9 +268,8 @@ export class Viz {
       }
       this.fg.putImageData(this.fimg, 0, 0);
     }
-    const fmY = inY + thH + 18;
-    for (let c = 0; c < 4; c++) {
-      const x = inX + c * (fmS + 3);
+    for (let c = 0; c < 4 && fmS >= 12; c++) {
+      const x = fmX + c * (fmS + 3);
       if (S.fm) g.drawImage(this.fmc, c * 28, 0, 28, 28, x, fmY, fmS, fmS);
       g.strokeStyle = '#2a2a2a';
       g.strokeRect(x + 0.5, fmY + 0.5, fmS - 1, fmS - 1);
@@ -232,23 +277,23 @@ export class Viz {
     g.textAlign = 'left'; g.fillStyle = C.dim;
 
     // ---- the model's own output: ImageNet top-5
-    const cy0 = fmY + fmS + 32;
     const top5 = S.top || [];
     const maxP = Math.max(0.05, top5.length ? top5[0][1] : 0);
     for (let i = 0; i < 5; i++) {
-      const y = cy0 + 18 + i * 19;
+      const y = clsY + i * 19;
       const [name, p] = top5[i] || ['—', 0];
-      g.fillStyle = '#1c1c1c'; g.fillRect(inX, y + 6, inW, 3);
+      g.fillStyle = '#1c1c1c'; g.fillRect(clsX, y + 6, clsW, 3);
       g.fillStyle = i === 0 ? C.orange : '#8a8984';
-      g.fillRect(inX, y + 6, inW * Math.min(1, p / maxP), 3);
+      g.fillRect(clsX, y + 6, clsW * Math.min(1, p / maxP), 3);
       g.fillStyle = i === 0 ? C.hi : C.txt;
       let label = name;
       const pct = top5[i] ? `${Math.round(p * 100)}%` : '';
-      const room = inW - g.measureText(pct).width - 6;
+      const room = clsW - g.measureText(pct).width - 6;
       while (label.length > 1 && g.measureText(label).width > room) label = label.slice(0, -2) + '…';
-      g.fillText(label, inX, y - 1);
-      g.textAlign = 'right'; g.fillStyle = C.mid; g.fillText(pct, inX + inW, y - 1); g.textAlign = 'left';
+      g.fillText(label, clsX, y - 1);
+      g.textAlign = 'right'; g.fillStyle = C.mid; g.fillText(pct, clsX + clsW, y - 1); g.textAlign = 'left';
     }
+    if (PT) { this.drawNotesPortrait(S, Lo); return; }
 
     // ---- edges (bucketed by alpha to keep state changes low)
     if (this.network) {
@@ -385,5 +430,80 @@ export class Viz {
     g.fillStyle = C.txt;
     g.textAlign = 'right';
     g.fillStyle = C.dim;
+  }
+
+  // Portrait: one column per note (low → high, left → right), bass lane on
+  // the right; newest notes enter at the top and fall downward.
+  drawNotesPortrait(S, Lo) {
+    const g = this.g, now = S.now;
+    const { n, colXk, laneW, my0, mh, q, ry0, ry1, bassX0, bassX1, pad, H } = Lo;
+    const lastHit = new Float64Array(BASS + 1).fill(-1);
+    for (const e of this.events) if (e.t0 <= now && e.t0 > lastHit[e.row]) lastHit[e.row] = e.t0;
+    const mw = Math.max(2, Math.min(8, laneW * 0.4));
+    for (let k = 0; k < n; k++) {
+      const x = colXk(k), a = S.out[k];
+      g.fillStyle = '#1c1c1c'; g.fillRect(x - mw / 2, my0, mw, mh);
+      g.fillStyle = a > S.thr ? C.orange : '#b9b8b3';
+      g.fillRect(x - mw / 2, my0 + mh * (1 - a), mw, mh * a);
+      g.fillStyle = C.hi; g.fillRect(x - mw / 2 - 1, my0 + mh * (1 - S.thr), mw + 2, 1);
+      const age = now - lastHit[k];
+      if (lastHit[k] > 0 && age < 0.25) {
+        g.save(); g.globalAlpha = 1 - age / 0.25;
+        g.shadowColor = C.orange; g.shadowBlur = 12; g.fillStyle = C.orange;
+        g.fillRect(x - q / 2, my0 + mh + 4, q, q); g.restore();
+      }
+    }
+    const bx = (bassX0 + bassX1) / 2, bAge = now - lastHit[BASS];
+    if (lastHit[BASS] > 0 && bAge < 0.25) {
+      g.save(); g.globalAlpha = 1 - bAge / 0.25; g.fillStyle = C.blue;
+      g.shadowColor = C.blue; g.shadowBlur = 12;
+      g.fillRect(bx - 5, my0 + mh + 4, 10, 10); g.restore();
+    }
+
+    const win = S.win, rh = ry1 - ry0;
+    const yOf = (t) => ry0 + ((now - t) / win) * rh;
+    for (let k = 0; k < n; k++) {
+      if (!S.chordRows[k]) continue;
+      g.fillStyle = '#121212';
+      g.fillRect(colXk(k) - laneW / 2, ry0, laneW, rh);
+    }
+    g.fillStyle = '#0d1120';
+    g.fillRect(bassX0, ry0, bassX1 - bassX0, rh);
+    for (const [step, t] of S.history) {
+      if (step % 4) continue;
+      const y = yOf(t);
+      if (y < ry0 || y > ry1) continue;
+      g.fillStyle = step % 16 === 0 ? '#2c2c2c' : '#171717';
+      g.fillRect(pad, Math.round(y), bassX1 - pad, 1);
+    }
+    const cutoff = now - win;
+    let firstLive = 0;
+    while (firstLive < this.events.length && this.events[firstLive].t1 < cutoff) firstLive++;
+    if (firstLive > 0) this.events.splice(0, firstLive);
+    const w = Math.max(2, laneW * 0.6);
+    for (const e of this.events) {
+      if (e.t0 > now || (e.row !== BASS && e.row >= n)) continue;
+      const y1 = Math.min(ry1, yOf(e.t0));
+      const y0 = Math.max(ry0, yOf(Math.min(e.t1, now)));
+      if (y1 <= y0) continue;
+      const live = e.t1 > now;
+      if (e.row === BASS) {
+        g.fillStyle = live ? '#6f93ff' : C.blue;
+        g.fillRect(bx - 4, y0, 8, Math.max(1.5, y1 - y0));
+      } else {
+        g.globalAlpha = live ? 1 : 0.45 + 0.4 * (e.vel / 127);
+        g.fillStyle = live ? C.orange : C.hi;
+        g.fillRect(colXk(e.row) - w / 2, y0, w, Math.max(1.5, y1 - y0));
+        g.globalAlpha = 1;
+      }
+    }
+    g.fillStyle = C.orange;
+    g.fillRect(pad, ry0, bassX1 - pad, 1);
+
+    const fy = H - 13, cur = S.curStep;
+    for (let i = 0; i < 16; i++) {
+      g.fillStyle = S.playing && cur === i ? C.orange : i % 4 === 0 ? '#3a3a3a' : '#222';
+      g.fillRect(pad + i * 11, fy - 3, 7, 7);
+    }
   }
 }

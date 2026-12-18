@@ -33,9 +33,10 @@ webcam ─► motion + 224² frame ─► MobileNet v1 (α 0.25, TF.js/WebGL)
   - smoothing of the activations
   - bias towards chord tones
   - bass rhythm, from a syncopated pattern down to whole notes
-- **Notes from** picks which layer drives the 16 note neurons. `02`, `05`, `09` and `13` map one channel of that layer to each note, and the 3D view draws a wire from each of those channels to its note. `mix` uses a random blend of deep channels.
+- **On a phone** the screen goes edge to edge on top with the controls below, and the network flows top to bottom: camera, layers, then notes falling in columns.
+- **Click a layer** in the 3D view to choose which one drives the notes. Each note is one channel of that layer, and the 3D view draws a wire from each of those channels to its note. Keys 2–5 pick pw·02–pw·13; key 1 picks `mix`, a random blend of deep channels.
 - **Model sees** shows the network's original output: its top-5 ImageNet guesses (1,000 everyday object classes). The music never uses this output; it's shown so you can compare what the model was built to do with what its inner layers are doing.
-- **Layer size = musical complexity.** Each layer shows nodes in proportion to its real channel count (4 / 8 / 16 / 32 for 32 / 64 / 128 / 256 channels) and plays that many notes. pw·02 plays four chord tones with one slow voice; pw·13 plays 32 notes over about 4 octaves, with up to six voices on 16ths. Click a layer in the 3D view, or press 1–5, to switch.
+- **Layer size = musical complexity.** Each layer shows nodes in proportion to its real channel count (4 / 8 / 16 / 32 for 32 / 64 / 128 / 256 channels) and plays that many notes. pw·02 plays four chord tones with one slow voice; pw·13 plays 32 notes over about 4 octaves, with up to six voices on 16ths. 
 - **Pad chords:** a warm pad holds the current chord as stacked scale-thirds (triads for pw·02, up to 9th chords for pw·13; quartal colours in pentatonic scales), voice-led so each chord moves smoothly to the next. It's sent as MIDI too, on channel 3 by default.
 - The input panel shows the exact 224×224 crop the network receives. Behind everything, a 90s-demo sine scroller spells out the classifier's current top guess.
 - **Guide** (off by default) blends the raw network output with where you move horizontally (left = low notes), so the network becomes playable.

@@ -237,10 +237,6 @@ const SOURCE_DESC = {
   3: 'pw·13 · deepest, object-level · 32 channels → 32 notes, dense and polyphonic',
 };
 if (net3d) net3d.onPick = (li) => { P.source = li; apply(); };   // click a layer in 3D
-document.querySelectorAll('#source .key').forEach((b) => b.addEventListener('click', () => {
-  P.source = b.dataset.src === 'mix' ? 'mix' : +b.dataset.src;
-  apply();
-}));
 
 // ---------------------------------------------------------------- apply settings
 function apply() {
@@ -256,8 +252,6 @@ function apply() {
   midi.leadCh = P.leadCh; midi.bassCh = P.bassCh; midi.padCh = P.padCh;
   if (net.source !== P.source) viz.events.length = 0;   // rows mean different notes now
   net.setSource(P.source);
-  document.querySelectorAll('#source .key').forEach((b) => b.setAttribute('aria-pressed', String(String(P.source) === b.dataset.src)));
-  $('#source-desc').textContent = SOURCE_DESC[P.source];
   $('#scale-name').textContent = SCALES[P.scale][0];
   $('#oct-val').textContent = (P.octave > 0 ? '+' : '') + P.octave;
   $('#simplify-val').textContent = `${Math.round(P.simplify * 100)}%`;
@@ -324,7 +318,6 @@ $('#oct-up').addEventListener('click', () => { P.octave = Math.min(2, P.octave +
 $('#bass').addEventListener('click', () => { P.bass = !P.bass; apply(); });
 $('#pad').addEventListener('click', () => { P.pad = !P.pad; apply(); });
 $('#audio').addEventListener('click', () => { P.audio = !P.audio; apply(); });
-$('#panic').addEventListener('click', panic);
 $('#play').addEventListener('click', togglePlay);
 
 function panic() {

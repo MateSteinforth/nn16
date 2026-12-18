@@ -167,7 +167,7 @@ button { font: inherit; color: inherit; }
 .key-small .kled { position: static; margin-left: 4px; }
 .toggle[aria-pressed="true"] .kled { background: var(--orange); box-shadow: 0 0 5px var(--orange); }
 #play.playing { background: linear-gradient(#ff7a45, var(--orange)); color: #fff; box-shadow: 0 2px 0 #c43f0b; }
-.key-caps { display: grid; grid-template-columns: repeat(6, 46px); gap: 8px; text-align: center; }
+.key-caps { display: grid; grid-template-columns: repeat(5, 46px); gap: 8px; text-align: center; }
 
 /* ---------- encoders ---------- */
 .encoders {
@@ -272,30 +272,28 @@ button { font: inherit; color: inherit; }
 .mini { display: inline-flex; align-items: center; gap: 6px; }
 .midi-cell { min-width: 240px; }
 
-/* ---------- note source ---------- */
-.seg { gap: 4px; }
-.seg .key { padding: 0 8px; }
-.source-desc { color: var(--ink); max-width: 300px; line-height: 1.45; min-height: 2.9em; }
-
-/* ---------- footer ---------- */
-.fine {
-  display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  border-top: 1px solid var(--line);
-  margin-top: 14px; padding: 10px 4px 0;
-}
-
 /* ---------- responsive ---------- */
 @media (max-width: 980px) {
   .panel { grid-template-columns: 1fr 1fr; }
   .encoders { grid-column: 1 / -1; order: -1; }
   .panel-2 { grid-template-columns: 1fr 1fr; }
 }
-@media (max-width: 600px) {
-  body { padding: 0; }
-  .device { border-radius: 0; padding: 12px; }
-  .panel, .panel-2 { grid-template-columns: 1fr; }
-  .encoders { gap: 12px; }
-  .status { display: none; }
-  .brand-sub { display: none; }
-  .screen { height: 62vh; }
+/* phone: edge-to-edge black screen on top, controls below */
+@media (max-width: 640px), (max-aspect-ratio: 3/4) and (max-width: 900px) {
+  body { padding: 0; display: block; background: var(--body); }
+  .device { width: 100%; border-radius: 0; padding: 0; box-shadow: none; }
+  .topbar { display: none; }
+  .screen-bezel { padding: 0; border-radius: 0; box-shadow: none; background: var(--screen); }
+  .screen { height: 64vh; height: 64svh; min-height: 420px; border-radius: 0; }
+  .ov-title { font-size: 44px; }
+  .panel { grid-template-columns: 1fr; gap: 14px; padding: 16px 16px 4px; }
+  .panel-2 { grid-template-columns: 1fr 1fr; margin-top: 10px; padding: 14px 16px 28px; }
+  .transport { align-items: center; }
+  .encoders { order: -1; gap: 0; justify-content: space-between; }
+  .panel-2 .cell:first-child, .midi-cell { grid-column: 1 / -1; }
+  .panel-2 .cell:first-child { align-items: center; }
+  .lcd { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; }
+  .panel-2 .row { width: 100%; }
+  .midi-cell { min-width: 0; }
+  .row-tight { flex-wrap: wrap; gap: 10px; }
 }

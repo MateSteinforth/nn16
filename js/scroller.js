@@ -86,7 +86,7 @@ export class Scroller {
     this.W = r.width; this.H = r.height; this.dpr = d;
     this.c.width = Math.max(1, Math.round(r.width * d));
     this.c.height = Math.max(1, Math.round(r.height * d));
-    this.px = Math.max(7, Math.round(Math.min(34, r.height * 0.058)));   // one font pixel, in CSS px
+    this.px = Math.max(7, Math.round(Math.min(34, r.height * 0.058, r.width * 0.042)));   // one font pixel, in CSS px
     // starfield: x, y, depth (depth sets speed, size and brightness)
     this.stars = Array.from({ length: Math.round((r.width * r.height) / 5000) }, () => [Math.random() * r.width, Math.random() * r.height, 0.2 + Math.random() * 0.8]);
     this.size = this.px * 8;

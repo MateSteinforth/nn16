@@ -116,8 +116,9 @@ export class NetView3D {
     this.camera.setViewOffset(W, H, W / 2 - cx, H / 2 - cy, W, H);
     const tanH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const fracW = Math.max(0.1, (mid.x1 - mid.x0) / W), fracH = Math.max(0.1, (mid.y1 - mid.y0) / H);
-    const dW = NET_W / (2 * tanH * this.camera.aspect * fracW);
-    const dH = NET_H / (2 * tanH * fracH);
+    const [nw, nh] = mid.vertical ? [NET_H, NET_W] : [NET_W, NET_H];
+    const dW = nw / (2 * tanH * this.camera.aspect * fracW);
+    const dH = nh / (2 * tanH * fracH);
     const dist = Math.min(60, Math.max(dW, dH) + 2.2);
     const off = this.camera.position.clone().sub(this.target);
     off.multiplyScalar(dist / (off.length() || this.dist));
@@ -126,16 +127,20 @@ export class NetView3D {
     this.camera.updateProjectionMatrix();
   }
 
-  build(layers, noteMap) {
-    const key = layers.map((L) => L.act.length).join(',') + '|' + (noteMap ? noteMap.layer : 'mix');
+  // vertical: the network flows top → bottom (portrait / phone layout)
+  build(layers, noteMap, vertical = false) {
+    const key = layers.map((L) => L.act.length).join(',') + '|' + (noteMap ? noteMap.layer : 'mix') + '|' + vertical;
     if (key === this.built) return;
     this.built = key;
-    const S = this.scene;
-    while (S.children.length) S.remove(S.children[0]);
+    const root = this.scene;
+    while (root.children.length) root.remove(root.children[0]);
+    const S = (this.group = new THREE.Group());
+    if (vertical) S.rotation.z = -Math.PI / 2;   // layer x → screen y, input on top
+    root.add(S);
 
     const grid = new THREE.GridHelper(30, 30, 0x222222, 0x141414);
-    grid.position.y = -2.9;
-    S.add(grid);
+    grid.position.y = vertical ? -4.6 : -2.9;
+    root.add(grid);
 
     const frameMat = new THREE.LineBasicMaterial({ color: 0x3c3c3c });
     const selMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0xff5b1a).multiplyScalar(0.9) });
@@ -223,14 +228,14 @@ export class NetView3D {
   }
 
   project(v) {
-    const p = this.V.copy(v).project(this.camera);
+    const p = this.group.localToWorld(this.V.copy(v)).project(this.camera);
     return [((p.x + 1) / 2) * this.W, ((1 - p.y) / 2) * this.H];
   }
 
   // Renders one frame; returns layer label positions for the 2D overlay.
   draw(S, layout) {
     if (!this.W) return null;
-    this.build(S.layers, S.noteMap);
+    this.build(S.layers, S.noteMap, !!layout.mid.vertical);
     this.fit(layout.mid);
     const { M, SC, C, Q } = this;
 
@@ -258,9 +263,13 @@ export class NetView3D {
     // edge endpoints that attach to the 2D panels
     const first = this.pos[0], lastL = this.pos[this.pos.length - 1];
     const srcL = this.selLayer >= 0 ? this.pos[this.selLayer] : lastL;
-    const refIn = first[Math.floor(first.length / 2)], refOut = srcL[Math.floor(srcL.length / 2)];
-    const inW = layout.inPts.map(([x, y]) => this.anchor(x, y, refIn, new THREE.Vector3()));
-    const outW = layout.outPts.map(([x, y]) => this.anchor(x, y, refOut, new THREE.Vector3()));
+    const G = this.group;
+    G.updateMatrixWorld();
+    const refIn = G.localToWorld(first[Math.floor(first.length / 2)].clone());
+    const refOut = G.localToWorld(srcL[Math.floor(srcL.length / 2)].clone());
+    // anchors are found in world space, then stored in the group's frame
+    const inW = layout.inPts.map(([x, y]) => G.worldToLocal(this.anchor(x, y, refIn, new THREE.Vector3())));
+    const outW = layout.outPts.map(([x, y]) => G.worldToLocal(this.anchor(x, y, refOut, new THREE.Vector3())));
 
     const P = this.edgePos, col = this.edgeCol;
     this.segs.forEach((g, i) => {

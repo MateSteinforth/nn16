@@ -74,6 +74,7 @@ export class Synth {
   }
 
   lead(midi, vel, t, dur) {
+    if (![midi, vel, t, dur].every(Number.isFinite)) return;
     if (this.voices > 16) return;
     const ctx = this.ctx, f = mtof(midi), v = vel / 127;
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), o3 = ctx.createOscillator();
@@ -106,6 +107,7 @@ export class Synth {
   }
 
   bass(midi, vel, t, dur) {
+    if (![midi, vel, t, dur].every(Number.isFinite)) return;
     if (this.voices > 20) return;
     const ctx = this.ctx, f = mtof(midi), v = vel / 127;
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();

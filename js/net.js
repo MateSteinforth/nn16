@@ -138,6 +138,9 @@ export class Net {
   }
 
   update(f) {
+    // a single non-finite frame (bad GPU readback, half-loaded weights) would
+    // poison the running statistics forever, so drop it
+    for (let j = 0; j < f.length; j++) if (!Number.isFinite(f[j])) return;
     this.frames++;
     const n = this.frames;
     const a = n < 40 ? 1 / n : 0.004;
@@ -193,7 +196,7 @@ export class Net {
   updateClasses(vals, idx) {
     const sc = this.classScore;
     for (const [k, v] of sc) { const nv = v * 0.88; if (nv < 0.004) sc.delete(k); else sc.set(k, nv); }
-    for (let i = 0; i < idx.length; i++) sc.set(idx[i], (sc.get(idx[i]) || 0) + 0.12 * vals[i]);
+    for (let i = 0; i < idx.length; i++) if (Number.isFinite(vals[i])) sc.set(idx[i], (sc.get(idx[i]) || 0) + 0.12 * vals[i]);
     this.top = [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
       .map(([k, v]) => [this.classes ? this.classes[k] : `class ${k}`, v]);
   }

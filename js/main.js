@@ -121,6 +121,7 @@ function updateBrain() {
     const mix = (1 - guide) * netT + guide * steer;
     const target = clamp(mix, 0, 1) * knee;
     brain.out[k] += alpha * (target - brain.out[k]);
+    if (!Number.isFinite(brain.out[k])) brain.out[k] = 0;
   }
 }
 

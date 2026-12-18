@@ -167,7 +167,7 @@ button { font: inherit; color: inherit; }
 .key-small .kled { position: static; margin-left: 4px; }
 .toggle[aria-pressed="true"] .kled { background: var(--orange); box-shadow: 0 0 5px var(--orange); }
 #play.playing { background: linear-gradient(#ff7a45, var(--orange)); color: #fff; box-shadow: 0 2px 0 #c43f0b; }
-.key-caps { display: grid; grid-template-columns: repeat(4, 46px); gap: 8px; text-align: center; }
+.key-caps { display: grid; grid-template-columns: repeat(5, 46px); gap: 8px; text-align: center; }
 
 /* ---------- encoders ---------- */
 .encoders {

@@ -97,6 +97,7 @@ function computeMotion() {
     if (m) { cnt++; sx += i % 64; }
     prevGray[i] = v;
   }
+  if (skipMotion > 0) { skipMotion--; motionMap.fill(0); cnt = 0; }
   motion = cnt / 3072;
   if (cnt > 6) cx += 0.25 * (sx / cnt / 63 - cx);
 }
@@ -336,6 +337,7 @@ window.addEventListener('keydown', (e) => {
   if (e.target.closest('input, select, textarea')) return;
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   else if (e.key === 'm' || e.key === 'M') { P.audio = !P.audio; apply(); }
+  else if (e.key === 'c' || e.key === 'C') toggleInput();
   else if (e.key === 'ArrowLeft') stepScale(-1);
   else if (e.key === 'ArrowRight') stepScale(1);
   else if (e.key === 'Escape') panic();
@@ -352,6 +354,52 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { brain.gate = 0; brain.out.fill(0); midi.panic(); }
 });
 
+// ---------------------------------------------------------------- input switch
+let stream = null, skipMotion = 0;
+
+async function setInput(want) {
+  if (want === 'cam') {
+    try {
+      if (!stream) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false,
+        });
+        video.srcObject = stream;
+      }
+      await video.play();
+      mode = 'cam';
+    } catch (e) {
+      console.warn(e);
+      stream = null;
+      mode = 'mouse';
+      status('camera unavailable · using pointer input');
+    }
+  } else {
+    // release the camera so the browser's camera light goes off
+    if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; video.srcObject = null; }
+    mode = 'mouse';
+    trail.length = 0;
+  }
+  skipMotion = 2;   // ignore the frame-difference spike from swapping sources
+  led('cam', mode === 'cam' ? 'on' : null);
+  const b = $('#input');
+  b.setAttribute('aria-pressed', String(mode === 'cam'));
+  $('#input-glyph').textContent = mode === 'cam' ? '◉' : '↖';
+  b.setAttribute('aria-label', `Input: ${mode === 'cam' ? 'camera' : 'pointer'} (C to switch)`);
+  $('#input-cap').textContent = mode === 'cam' ? 'cam' : 'pointer';
+  if (seq && seq.playing) status(mode === 'cam' ? 'camera input' : 'pointer input · move across the screen');
+  return mode;
+}
+
+let switching = false;
+async function toggleInput() {
+  if (switching) return;
+  if (!seq) { await start(true); return; }
+  switching = true;
+  try { await setInput(mode === 'cam' ? 'mouse' : 'cam'); } finally { switching = false; }
+}
+$('#input').addEventListener('click', toggleInput);
+
 // ---------------------------------------------------------------- start
 async function start(useCam) {
   $('#start-cam').disabled = $('#start-mouse').disabled = true;
@@ -365,22 +413,8 @@ async function start(useCam) {
     await ctx.resume();
     apply();
 
-    mode = 'mouse';
-    if (useCam) {
-      try {
-        ovMsg('waiting for camera permission…');
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false,
-        });
-        video.srcObject = stream;
-        await video.play();
-        mode = 'cam';
-        led('cam', 'on');
-      } catch (e) {
-        console.warn(e);
-        status('camera unavailable · using pointer input');
-      }
-    }
+    if (useCam) ovMsg('waiting for camera permission…');
+    await setInput(useCam ? 'cam' : 'mouse');
 
     if (!net.ready && !netFailed) {
       ovMsg('loading network…');

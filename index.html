@@ -52,9 +52,10 @@
         <button class="key key-square" id="play" aria-label="Play / stop (space)"><span class="glyph" id="play-glyph">▶</span></button>
         <button class="key key-square toggle" id="audio" aria-pressed="true" aria-label="Built-in synth on/off (M)"><span class="glyph">♪</span><i class="kled"></i></button>
         <button class="key key-square toggle" id="bass" aria-pressed="true" aria-label="Bass voice on/off"><span class="glyph">B</span><i class="kled"></i></button>
+        <button class="key key-square toggle" id="input" aria-pressed="false" aria-label="Input: camera or pointer (C to switch)"><span class="glyph" id="input-glyph">◉</span><i class="kled"></i></button>
         <button class="key key-square" id="panic" aria-label="All notes off (Esc)"><span class="glyph">✕</span></button>
       </div>
-      <div class="key-caps"><span>play</span><span>synth</span><span>bass</span><span>panic</span></div>
+      <div class="key-caps"><span>play</span><span>synth</span><span>bass</span><span id="input-cap">input</span><span>panic</span></div>
     </div>
 
     <div class="cell encoders">
@@ -112,7 +113,7 @@
 
   <footer class="fine">
     <span>move → mobilenet features → 16 note neurons → scale → midi</span>
-    <span>space play · m synth · ←/→ scale · esc panic · drag the screen to orbit · double-click a knob to reset</span>
+    <span>space play · m synth · c cam/pointer · ←/→ scale · esc panic · drag the screen to orbit · double-click a knob to reset</span>
   </footer>
 </main>
 

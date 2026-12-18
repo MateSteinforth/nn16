@@ -18,9 +18,23 @@ const DEFAULTS = {
   scale: 0, root: 9, octave: 0, bass: true, pad: true, audio: true, leadCh: 0, bassCh: 1, padCh: 2,
 };
 let P = { ...DEFAULTS };
-try { P = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('nn16.v2') || '{}') }; } catch (_) { /* ignore */ }
-P.scale = clamp(P.scale | 0, 0, SCALES.length - 1);
-if (!['mix', 0, 1, 2, 3].includes(P.source)) P.source = DEFAULTS.source;
+// saved settings are untrusted input: keep only known keys of the right type, in range
+const RANGES = { bpm: [60, 160], sens: [0, 1], guide: [0, 1], tone: [0, 1], simplify: [0, 1], vol: [0, 1],
+  scale: [0, SCALES.length - 1], root: [0, 11], octave: [-2, 2], leadCh: [0, 15], bassCh: [0, 15], padCh: [0, 15] };
+try {
+  const saved = JSON.parse(localStorage.getItem('nn16.v2') || '{}');
+  for (const k of Object.keys(DEFAULTS)) {
+    const v = saved && saved[k];
+    if (RANGES[k]) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        const int = ['bpm', 'scale', 'root', 'octave', 'leadCh', 'bassCh', 'padCh'].includes(k);
+        P[k] = clamp(int ? Math.round(v) : v, RANGES[k][0], RANGES[k][1]);
+      }
+    } else if (k === 'source') {
+      if (['mix', 0, 1, 2, 3].includes(v)) P.source = v;
+    } else if (typeof v === 'boolean') P[k] = v;
+  }
+} catch (_) { /* ignore */ }
 const save = () => { try { localStorage.setItem('nn16.v2', JSON.stringify(P)); } catch (_) { /* ignore */ } };
 
 // ---------------------------------------------------------------- state

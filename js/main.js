@@ -441,15 +441,50 @@ async function toggleInput() {
 $('#input').addEventListener('click', toggleInput);
 
 // ---------------------------------------------------------------- start
+// iOS: Web Audio is muted by the ring/silent switch unless the page's audio
+// session is "playback". Safari 17+ has an API for it; older iOS gets the
+// same effect from a silent looping <audio> element started on a tap.
+let silentEl = null;
+function unlockIOSAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  if (silentEl || !/iPhone|iPad|iPod/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent))) return;
+  // 0.1 s of 8 kHz 8-bit silence as a WAV
+  const n = 800, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+  const str = (o, t) => [...t].forEach((c, i) => (b[o + i] = c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  str(36, 'data'); v.setUint32(40, n, true); b.fill(128, 44);
+  silentEl = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
+  silentEl.loop = true; silentEl.setAttribute('playsinline', '');
+  silentEl.play().catch(() => {});
+}
+// iOS suspends or "interrupts" the context (camera start, calls, app switch):
+// resume on the next touch
+for (const ev of ['pointerdown', 'touchend', 'keydown']) {
+  document.addEventListener(ev, () => {
+    if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+    if (silentEl && silentEl.paused) silentEl.play().catch(() => {});
+  }, { passive: true });
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+});
+
 async function start(useCam) {
   $('#start-cam').disabled = $('#start-mouse').disabled = true;
   ovMsg('booting…');
   try {
+    unlockIOSAudio();
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
       synth = new Synth(ctx);
       seq = new Sequencer(ctx, brain, onEvent);
     }
+    // iOS only unlocks audio for sound started inside the tap itself
+    const blip = ctx.createBufferSource();
+    blip.buffer = ctx.createBuffer(1, 1, 22050);
+    blip.connect(ctx.destination); blip.start(0);
     await ctx.resume();
     apply();
 

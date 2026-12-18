@@ -128,7 +128,7 @@ body {
   align-items: start;
 }
 .panel-2 {
-  grid-template-columns: auto auto auto 1fr;
+  grid-template-columns: auto auto auto auto 1fr;
   border-top: 1px solid var(--line);
   margin-top: 14px;
   padding-top: 14px;
@@ -271,6 +271,11 @@ button { font: inherit; color: inherit; }
 .sel-ch { height: 24px; padding: 0 4px; }
 .mini { display: inline-flex; align-items: center; gap: 6px; }
 .midi-cell { min-width: 240px; }
+
+/* ---------- note source ---------- */
+.seg { gap: 4px; }
+.seg .key { padding: 0 8px; }
+.source-desc { color: var(--ink); max-width: 300px; line-height: 1.45; min-height: 2.9em; }
 
 /* ---------- footer ---------- */
 .fine {

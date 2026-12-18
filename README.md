@@ -33,7 +33,9 @@ webcam ─► motion + 224² frame ─► MobileNet v1 (α 0.25, TF.js/WebGL)
   - smoothing of the activations
   - bias towards chord tones
   - bass rhythm, from a syncopated pattern down to whole notes
-- **Guide** blends the raw network output with where you move horizontally (left = low notes), so the network becomes playable.
+- **Notes from** picks which layer drives the 16 note neurons. `02`, `05`, `09` and `13` map one channel of that layer to each note, and the 3D view draws a wire from each of those channels to its note. `mix` uses a random blend of deep channels.
+- **Model sees** shows the network's original output: its top-5 ImageNet guesses (1,000 everyday object classes). The music never uses this output; it's shown so you can compare what the model was built to do with what its inner layers are doing.
+- **Guide** (off by default) blends the raw network output with where you move horizontally (left = low notes), so the network becomes playable.
 - **Sens** sets how much movement opens the motion gate. When you're still, it goes quiet.
 - **Tone** sets the synth's filter brightness.
 

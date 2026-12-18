@@ -7,7 +7,7 @@
 export const N_OUT = 16;
 
 const TAPS = [
-  { name: 'conv_pw_2_relu',  label: 'pw·02', show: 12 },
+  { name: 'conv_pw_2_relu',  label: 'pw·02', show: 16 },
   { name: 'conv_pw_5_relu',  label: 'pw·05', show: 16 },
   { name: 'conv_pw_9_relu',  label: 'pw·09', show: 20 },
   { name: 'conv_pw_13_relu', label: 'pw·13', show: 24 },
@@ -31,17 +31,24 @@ export class Net {
     this.frames = 0;
     this.fm = null;          // 28x28x4 feature maps from the first tap
     this.fmCh = [0, 1, 2, 3];
+    this.source = 'mix';     // 'mix' or a tap index 0..3 that drives the notes
+    this.noteMap = null;     // { layer, nodes[16] } when a single layer drives the notes
+    this.classes = null;     // ImageNet class names
+    this.classScore = new Map();
+    this.top = [];           // smoothed top-5 [name, prob]
   }
 
-  async load(url, onProgress) {
+  async load(url, classesUrl, onProgress) {
     try { await tf.setBackend('webgl'); } catch (_) { /* fall back to default */ }
     await tf.ready();
     const base = await tf.loadLayersModel(url, { onProgress });
+    // four feature taps + the original classifier output (1000 ImageNet classes)
     this.model = tf.model({
       inputs: base.inputs,
-      outputs: TAPS.map((t) => base.getLayer(t.name).output),
+      outputs: [...TAPS.map((t) => base.getLayer(t.name).output), base.getLayer('reshape_2').output],
     });
-    this.sizes = this.model.outputs.map((o) => o.shape[3]);
+    this.sizes = this.model.outputs.slice(0, TAPS.length).map((o) => o.shape[3]);
+    try { this.classes = await (await fetch(classesUrl)).json(); } catch (_) { this.classes = null; }
     this.offsets = [];
     let off = 0;
     for (const s of this.sizes) { this.offsets.push(off); off += s; }
@@ -53,22 +60,10 @@ export class Net {
     this.zSlow = new Float32Array(off);
     this.dz = new Float32Array(off);
 
-    // Sparse random projection from the two deepest taps to the note neurons.
-    const rng = mulberry32(1337);
-    const srcStart = this.offsets[2];
-    const srcLen = this.sizes[2] + this.sizes[3];
-    this.proj = [];
-    for (let k = 0; k < N_OUT; k++) {
-      const idx = new Int32Array(32), w = new Float32Array(32);
-      for (let j = 0; j < 32; j++) {
-        idx[j] = srcStart + Math.floor(rng() * srcLen);
-        w[j] = rng() * 2 - 1;
-      }
-      this.proj.push({ idx, w });
-    }
     this.oMean = new Float32Array(N_OUT);
     this.oVar = new Float32Array(N_OUT).fill(1);
     this.outZ = new Float32Array(N_OUT);
+    this.oFrames = 0;
 
     this.layers = TAPS.map((t, i) => ({
       label: t.label,
@@ -76,10 +71,44 @@ export class Net {
       show: Int32Array.from({ length: t.show }, (_, k) => Math.floor(((k + 0.5) * this.sizes[i]) / t.show)),
       act: new Float32Array(t.show),
     }));
+    this.buildProj();
 
     // Warm up the GPU programs so the first real frame doesn't stall.
     tf.tidy(() => { this.model.predict(tf.zeros([1, 224, 224, 3])); });
     this.ready = true;
+  }
+
+  setSource(src) {
+    if (src === this.source) return;
+    this.source = src;
+    if (this.ready) this.buildProj();
+  }
+
+  // How the 16 note neurons read the network:
+  //  'mix'  – each note is a fixed random blend of 32 channels from pw·09 + pw·13
+  //  0..3   – note k is exactly one channel of that layer (the k-th displayed node)
+  buildProj() {
+    this.proj = [];
+    if (this.source === 'mix') {
+      const rng = mulberry32(1337);
+      const srcStart = this.offsets[2], srcLen = this.sizes[2] + this.sizes[3];
+      for (let k = 0; k < N_OUT; k++) {
+        const idx = new Int32Array(32), w = new Float32Array(32);
+        for (let j = 0; j < 32; j++) { idx[j] = srcStart + Math.floor(rng() * srcLen); w[j] = rng() * 2 - 1; }
+        this.proj.push({ idx, w });
+      }
+      this.noteMap = null;
+    } else {
+      const L = this.layers[this.source], o = this.offsets[this.source];
+      const nodes = [];
+      for (let k = 0; k < N_OUT; k++) {
+        const ni = k % L.show.length;
+        nodes.push(ni);
+        this.proj.push({ idx: Int32Array.of(o + L.show[ni]), w: Float32Array.of(1) });
+      }
+      this.noteMap = { layer: this.source, nodes };
+    }
+    this.oMean.fill(0); this.oVar.fill(1); this.oFrames = 0;   // re-learn output ranges quickly
   }
 
   async infer(canvas) {
@@ -87,18 +116,21 @@ export class Net {
     this.busy = true;
     try {
       const fmCh = this.fmCh;
-      const [pooled, fm] = tf.tidy(() => {
+      const res = tf.tidy(() => {
         const x = tf.browser.fromPixels(canvas).toFloat().div(127.5).sub(1).expandDims(0);
         const outs = this.model.predict(x);
-        const p = tf.concat(outs.map((o) => o.mean([1, 2]).reshape([-1])));
-        const sel = tf.gather(outs[0], fmCh, 3);
+        const feats = outs.slice(0, TAPS.length);
+        const p = tf.concat(feats.map((o) => o.mean([1, 2]).reshape([-1])));
+        const sel = tf.gather(feats[0], fmCh, 3);
         const small = tf.image.resizeBilinear(sel, [28, 28]).squeeze([0]);
-        return [p, small];
+        const { values, indices } = tf.topk(outs[TAPS.length].reshape([-1]), 5);
+        return [p, small, values, indices];
       });
-      const [pd, fd] = await Promise.all([pooled.data(), fm.data()]);
-      pooled.dispose(); fm.dispose();
+      const [pd, fd, tv, ti] = await Promise.all(res.map((t) => t.data()));
+      res.forEach((t) => t.dispose());
       this.update(pd);
       this.fm = fd;
+      this.updateClasses(tv, ti);
       return true;
     } finally {
       this.busy = false;
@@ -143,7 +175,8 @@ export class Net {
     }
 
     // Note neurons: mix of "what the scene is" (z) and "what is changing" (dz).
-    const oa = n < 40 ? 1 / n : 0.01;
+    this.oFrames++;
+    const oa = this.oFrames < 40 ? 1 / this.oFrames : 0.01;
     for (let k = 0; k < N_OUT; k++) {
       const { idx, w } = this.proj[k];
       let pre = 0;
@@ -156,6 +189,15 @@ export class Net {
     }
   }
 
+  // Smooth the top-5 guesses over time so the readout doesn't flicker.
+  updateClasses(vals, idx) {
+    const sc = this.classScore;
+    for (const [k, v] of sc) { const nv = v * 0.88; if (nv < 0.004) sc.delete(k); else sc.set(k, nv); }
+    for (let i = 0; i < idx.length; i++) sc.set(idx[i], (sc.get(idx[i]) || 0) + 0.12 * vals[i]);
+    this.top = [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([k, v]) => [this.classes ? this.classes[k] : `class ${k}`, v]);
+  }
+
   pickChannels() {
     this.layers.forEach((L, t) => {
       const o = this.offsets[t], s = this.sizes[t];
@@ -164,5 +206,6 @@ export class Net {
       L.show = Int32Array.from(top);
       if (t === 0) this.fmCh = order.slice(0, 4);
     });
+    if (this.source !== 'mix') this.buildProj();
   }
 }

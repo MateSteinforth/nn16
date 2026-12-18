@@ -102,8 +102,8 @@ export class NetView3D {
     this.camera.updateProjectionMatrix();
   }
 
-  build(layers) {
-    const key = layers.map((L) => L.act.length).join(',');
+  build(layers, noteMap) {
+    const key = layers.map((L) => L.act.length).join(',') + '|' + (noteMap ? noteMap.layer : 'mix');
     if (key === this.built) return;
     this.built = key;
     const S = this.scene;
@@ -114,6 +114,8 @@ export class NetView3D {
     S.add(grid);
 
     const frameMat = new THREE.LineBasicMaterial({ color: 0x3c3c3c });
+    const selMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0xff5b1a).multiplyScalar(0.9) });
+    this.selLayer = noteMap ? noteMap.layer : -1;
     const sphere = new THREE.SphereGeometry(0.11, 16, 12);
     this.pos = []; this.meshes = []; this.tops = [];
     layers.forEach((L, li) => {
@@ -133,7 +135,7 @@ export class NetView3D {
       const hy = (rows / 2) * SP, hz = (cols / 2) * SP, x = LAYER_X[li];
       S.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(x, -hy, -hz), new THREE.Vector3(x, hy, -hz), new THREE.Vector3(x, hy, hz), new THREE.Vector3(x, -hy, hz),
-      ]), frameMat));
+      ]), li === this.selLayer ? selMat : frameMat));
       this.tops.push(new THREE.Vector3(x, hy + 0.5, 0));
     });
 
@@ -145,8 +147,13 @@ export class NetView3D {
       const A = this.pos[li], B = this.pos[li + 1];
       B.forEach((p, d) => { for (let e = 0; e < 4; e++) segs.push({ kind: 'hid', li, s: Math.floor(R() * A.length), t: d }); });
     }
-    const lastN = this.pos[layers.length - 1].length;
-    for (let k = 0; k < 16; k++) for (let e = 0; e < 3; e++) segs.push({ kind: 'out', li: layers.length - 1, s: Math.floor(R() * lastN), t: k });
+    if (noteMap) {
+      // one dedicated wire per note, straight from its channel in the chosen layer
+      for (let k = 0; k < 16; k++) segs.push({ kind: 'map', li: noteMap.layer, s: noteMap.nodes[k], t: k });
+    } else {
+      const lastN = this.pos[layers.length - 1].length;
+      for (let k = 0; k < 16; k++) for (let e = 0; e < 3; e++) segs.push({ kind: 'out', li: layers.length - 1, s: Math.floor(R() * lastN), t: k });
+    }
     this.segs = segs;
     this.edgePos = new Float32Array(segs.length * 6);
     this.edgeCol = new Float32Array(segs.length * 6);
@@ -182,7 +189,7 @@ export class NetView3D {
   // Renders one frame; returns layer label positions for the 2D overlay.
   draw(S, layout) {
     if (!this.W) return null;
-    this.build(S.layers);
+    this.build(S.layers, S.noteMap);
     this.fit(layout.mid);
     const { M, SC, C, Q } = this;
 
@@ -209,7 +216,8 @@ export class NetView3D {
 
     // edge endpoints that attach to the 2D panels
     const first = this.pos[0], lastL = this.pos[this.pos.length - 1];
-    const refIn = first[Math.floor(first.length / 2)], refOut = lastL[Math.floor(lastL.length / 2)];
+    const srcL = this.selLayer >= 0 ? this.pos[this.selLayer] : lastL;
+    const refIn = first[Math.floor(first.length / 2)], refOut = srcL[Math.floor(srcL.length / 2)];
     const inW = layout.inPts.map(([x, y]) => this.anchor(x, y, refIn, new THREE.Vector3()));
     const outW = layout.outPts.map(([x, y]) => this.anchor(x, y, refOut, new THREE.Vector3()));
 
@@ -220,6 +228,11 @@ export class NetView3D {
         const A = inW[g.s], B = first[g.t];
         P.set([A.x, A.y, A.z, B.x, B.y, B.z], i * 6);
         a = S.layers[0].act[g.t] * (0.2 + 0.8 * S.gate) * 0.7;
+      } else if (g.kind === 'map') {
+        const A = this.pos[g.li][g.s], B = outW[g.t];
+        P.set([A.x, A.y, A.z, B.x, B.y, B.z], i * 6);
+        a = 0.12 + 0.88 * S.out[g.t];          // always faintly visible so the mapping reads
+        if (S.out[g.t] > S.thr) a = Math.max(a, 0.7);
       } else if (g.kind === 'out') {
         const A = lastL[g.s], B = outW[g.t];
         P.set([A.x, A.y, A.z, B.x, B.y, B.z], i * 6);
@@ -241,7 +254,7 @@ export class NetView3D {
 
     return S.layers.map((L, i) => {
       const [x, y] = this.project(this.tops[i]);
-      return { x, y, label: L.label, ch: L.ch };
+      return { x, y, label: L.label, ch: L.ch, selected: i === this.selLayer };
     });
   }
 }

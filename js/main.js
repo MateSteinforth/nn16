@@ -13,13 +13,14 @@ const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
-  bpm: 96, sens: 0.5, guide: 0.4, tone: 0.5, simplify: 0.55, vol: 0.8,
+  bpm: 96, sens: 0.5, guide: 0, tone: 0.5, simplify: 0.55, vol: 0.8, source: 3,
   scale: 0, root: 9, octave: 0, bass: true, audio: true, leadCh: 0, bassCh: 1,
 };
 let P = { ...DEFAULTS };
-try { P = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('nn16') || '{}') }; } catch (_) { /* ignore */ }
+try { P = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('nn16.v2') || '{}') }; } catch (_) { /* ignore */ }
 P.scale = clamp(P.scale | 0, 0, SCALES.length - 1);
-const save = () => { try { localStorage.setItem('nn16', JSON.stringify(P)); } catch (_) { /* ignore */ } };
+if (!['mix', 0, 1, 2, 3].includes(P.source)) P.source = DEFAULTS.source;
+const save = () => { try { localStorage.setItem('nn16.v2', JSON.stringify(P)); } catch (_) { /* ignore */ } };
 
 // ---------------------------------------------------------------- state
 const brain = { out: new Float32Array(N_OUT), gate: 0 };
@@ -136,7 +137,7 @@ function onEvent(e) {
 
 // ---------------------------------------------------------------- render loop
 let lastT = performance.now(), fps = 60, netMs = 0, idleT = 0;
-const fakeLayers = [12, 16, 20, 24].map((n, i) => ({ label: `pw·${['02', '05', '09', '13'][i]}`, ch: [32, 64, 128, 256][i], act: new Float32Array(n) }));
+const fakeLayers = [16, 16, 20, 24].map((n, i) => ({ label: `pw·${['02', '05', '09', '13'][i]}`, ch: [32, 64, 128, 256][i], act: new Float32Array(n) }));
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -191,6 +192,9 @@ function buildState() {
     win: (16 * 60) / P.bpm,
     rowLabels, chordRows,
     chordLabel: seq ? seq.chordName() : '',
+    noteMap: net.ready ? net.noteMap : (P.source === 'mix' ? null : { layer: P.source, nodes: Array.from({ length: 16 }, (_, k) => k % fakeLayers[P.source].act.length) }),
+    top: net.ready ? net.top : [],
+    sourceDesc: SOURCE_DESC[P.source],
     bpm: P.bpm,
     simplify: P.simplify,
     scaleName: SCALES[P.scale][0],
@@ -205,6 +209,19 @@ function buildState() {
 // A sequencer without an audio context, just for labels before start.
 const shadowSeq = new Sequencer({ currentTime: 0 }, brain, () => {});
 
+// ---------------------------------------------------------------- note source
+const SOURCE_DESC = {
+  mix: 'mix · each note is a random blend of 32 deep channels (pw·09 + pw·13)',
+  0: 'pw·02 · early layer: edges, colour contrast, orientation · 1 channel = 1 note',
+  1: 'pw·05 · lower-mid: textures, corners, repeating patterns · 1 channel = 1 note',
+  2: 'pw·09 · upper-mid: shapes and object parts · 1 channel = 1 note',
+  3: 'pw·13 · deepest: object-level features used to classify · 1 channel = 1 note',
+};
+document.querySelectorAll('#source .key').forEach((b) => b.addEventListener('click', () => {
+  P.source = b.dataset.src === 'mix' ? 'mix' : +b.dataset.src;
+  apply();
+}));
+
 // ---------------------------------------------------------------- apply settings
 function apply() {
   for (const s of [seq, shadowSeq]) {
@@ -216,6 +233,9 @@ function apply() {
     synth.setBpm(P.bpm); synth.setTone(P.tone); synth.setVolume(P.vol); synth.setMuted(!P.audio);
   }
   midi.leadCh = P.leadCh; midi.bassCh = P.bassCh;
+  net.setSource(P.source);
+  document.querySelectorAll('#source .key').forEach((b) => b.setAttribute('aria-pressed', String(String(P.source) === b.dataset.src)));
+  $('#source-desc').textContent = SOURCE_DESC[P.source];
   $('#scale-name').textContent = SCALES[P.scale][0];
   $('#oct-val').textContent = (P.octave > 0 ? '+' : '') + P.octave;
   $('#simplify-val').textContent = `${Math.round(P.simplify * 100)}%`;
@@ -338,6 +358,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   else if (e.key === 'm' || e.key === 'M') { P.audio = !P.audio; apply(); }
   else if (e.key === 'c' || e.key === 'C') toggleInput();
+  else if (e.key >= '1' && e.key <= '5') { P.source = e.key === '1' ? 'mix' : +e.key - 2; apply(); }
   else if (e.key === 'ArrowLeft') stepScale(-1);
   else if (e.key === 'ArrowRight') stepScale(1);
   else if (e.key === 'Escape') panic();
@@ -419,7 +440,7 @@ async function start(useCam) {
     if (!net.ready && !netFailed) {
       ovMsg('loading network…');
       try {
-        await net.load('model/mobilenet_v1_025/model.json', (p) => ovMsg(`loading network ${Math.round(p * 100)}%`));
+        await net.load('model/mobilenet_v1_025/model.json', 'model/imagenet_classes.json', (p) => ovMsg(`loading network ${Math.round(p * 100)}%`));
         led('net', 'ok');
       } catch (e) {
         console.error(e);

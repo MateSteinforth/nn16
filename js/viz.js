@@ -79,10 +79,12 @@ export class Viz {
   layout(layers) {
     const W = this.W, H = this.H;
     const pad = 16, top = 34, bot = H - 30;
-    const inW = Math.max(90, Math.min(200, W * 0.16));
+    // thumbnail (0.75·w) + maps (≈0.25·w) + top-5 block must fit the height
+    const inW = Math.max(90, Math.min(200, W * 0.16, (bot - top - 170) / 1.0));
     const thH = inW * 0.75;
     const fmS = (inW - 9) / 4;
-    const inH = thH + 22 + fmS;
+    const clsH = 112;   // "model sees" top-5 block under the feature maps
+    const inH = thH + 22 + fmS + 22 + clsH;
     const inX = pad, inY = Math.max(top + 6, (top + bot) / 2 - inH / 2);
 
     const outX = Math.round(W * (W < 900 ? 0.64 : 0.56));
@@ -167,10 +169,25 @@ export class Viz {
       });
     } else if (S.netLabels) {
       for (const l of S.netLabels) {
-        g.fillStyle = C.mid; g.fillText(l.label, l.x, l.y - 6);
-        g.fillStyle = C.dim; g.fillText(`${l.ch}ch`, l.x, l.y + 6);
+        g.fillStyle = l.selected ? C.orange : C.mid; g.fillText(l.label, l.x, l.y - 6);
+        g.fillStyle = l.selected ? C.orange : C.dim; g.fillText(l.selected ? `${l.ch}ch → notes` : `${l.ch}ch`, l.x, l.y + 6);
       }
-      g.fillStyle = C.dim; g.fillText('drag to orbit', (mid.x0 + mid.x1) / 2, mid.y1 - 8);
+      const mcx = (mid.x0 + mid.x1) / 2;
+      g.fillStyle = C.dim; g.fillText('drag to orbit', mcx, mid.y1 - 8);
+      // headline: what the original classifier thinks it sees
+      if (S.top && S.top.length) {
+        g.font = '600 15px "Helvetica Neue", Helvetica, Arial, sans-serif';
+        g.fillStyle = C.hi;
+        g.fillText(`“${S.top[0][0]}”  ${Math.round(S.top[0][1] * 100)}%`, mcx, mid.y0 + 20);
+        g.font = FONT;
+        g.fillStyle = C.mid; g.fillText('the model\'s original job: name the object', mcx, mid.y0 + 38);
+      }
+      if (S.sourceDesc) {
+        g.fillStyle = C.txt;
+        let d = `notes ← ${S.sourceDesc.split(' · ')[0]} · ${S.noteMap ? 'one channel per note' : 'random blend'}`;
+        while (d.length > 4 && g.measureText(d).width > mid.x1 - mid.x0 - 16) d = d.slice(0, -2) + '…';
+        g.fillText(d, mcx, mid.y1 - 24);
+      }
     }
     g.fillStyle = C.mid; g.fillText('notes', outX + 12, 16);
     g.textAlign = 'left';
@@ -237,6 +254,27 @@ export class Viz {
     }
     g.textAlign = 'left'; g.fillStyle = C.dim;
     g.fillText('pw·02 maps', inX, fmY + fmS + 10);
+
+    // ---- the model's own output: ImageNet top-5
+    const cy0 = fmY + fmS + 32;
+    g.fillStyle = C.mid;
+    g.fillText('model sees · imagenet top 5', inX, cy0);
+    const top5 = S.top || [];
+    const maxP = Math.max(0.05, top5.length ? top5[0][1] : 0);
+    for (let i = 0; i < 5; i++) {
+      const y = cy0 + 18 + i * 19;
+      const [name, p] = top5[i] || ['—', 0];
+      g.fillStyle = '#1c1c1c'; g.fillRect(inX, y + 6, inW, 3);
+      g.fillStyle = i === 0 ? C.orange : '#8a8984';
+      g.fillRect(inX, y + 6, inW * Math.min(1, p / maxP), 3);
+      g.fillStyle = i === 0 ? C.hi : C.txt;
+      let label = name;
+      const pct = top5[i] ? `${Math.round(p * 100)}%` : '';
+      const room = inW - g.measureText(pct).width - 6;
+      while (label.length > 1 && g.measureText(label).width > room) label = label.slice(0, -2) + '…';
+      g.fillText(label, inX, y - 1);
+      g.textAlign = 'right'; g.fillStyle = C.mid; g.fillText(pct, inX + inW, y - 1); g.textAlign = 'left';
+    }
 
     // ---- edges (bucketed by alpha to keep state changes low)
     if (this.network) {

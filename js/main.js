@@ -63,12 +63,12 @@ const ovMsg = (msg) => { $('#ov-msg').textContent = msg; };
 function drawSource(now) {
   if (mode === 'cam' && video.readyState >= 2) {
     const vw = video.videoWidth, vh = video.videoHeight, s = Math.min(vw, vh);
-    sctx.save(); sctx.translate(224, 0); sctx.scale(-1, 1);
+    sctx.save(); if (mirror) { sctx.translate(224, 0); sctx.scale(-1, 1); }
     sctx.drawImage(video, (vw - s) / 2, (vh - s) / 2, s, s, 0, 0, 224, 224);
     sctx.restore();
     // where the square network crop sits inside the 64×48 motion frame
     motCrop = [((vw - s) / 2 / vw) * 64, ((vh - s) / 2 / vh) * 48, (s / vw) * 64, (s / vh) * 48];
-    mctx.save(); mctx.translate(64, 0); mctx.scale(-1, 1);
+    mctx.save(); if (mirror) { mctx.translate(64, 0); mctx.scale(-1, 1); }
     mctx.drawImage(video, 0, 0, vw, vh, 0, 0, 64, 48);
     mctx.restore();
     return true;
@@ -377,6 +377,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   else if (e.key === 'm' || e.key === 'M') { P.audio = !P.audio; apply(); }
   else if (e.key === 'c' || e.key === 'C') toggleInput();
+  else if (e.key === 'f' || e.key === 'F') flipCamera();
   else if (e.key >= '1' && e.key <= '5') { P.source = e.key === '1' ? 'mix' : +e.key - 2; apply(); }
   else if (e.key === 'ArrowLeft') stepScale(-1);
   else if (e.key === 'ArrowRight') stepScale(1);
@@ -396,18 +397,74 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------------------------------------------------------- input switch
 let stream = null, skipMotion = 0;
+// camera choice: phones flip front/back by facingMode, desktops cycle devices
+const isTouch = navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
+let facing = 'user', camIdx = 0, cams = [], mirror = true;
+
+function camConstraints() {
+  const v = { width: { ideal: 640 }, height: { ideal: 480 } };
+  if (!isTouch && cams[camIdx]) v.deviceId = { exact: cams[camIdx].deviceId };
+  else v.facingMode = { ideal: facing };
+  return { video: v, audio: false };
+}
+
+async function listCams() {
+  try {
+    cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  } catch { cams = []; }
+  const cur = stream && stream.getVideoTracks()[0];
+  const id = cur && cur.getSettings().deviceId;
+  const i = cams.findIndex((d) => d.deviceId === id);
+  if (i >= 0) camIdx = i;
+  $('#flip').hidden = $('#flip-cap').hidden = cams.length < 2;
+}
+
+function updateMirror() {
+  const t = stream && stream.getVideoTracks()[0];
+  const fm = t && t.getSettings().facingMode;
+  // mirror the selfie camera only; rear / external cameras show as-is
+  mirror = fm ? fm === 'user' : isTouch ? facing === 'user' : camIdx === 0 || cams.length < 2 || /face|front|built-in|integrated/i.test(cams[camIdx]?.label || '');
+}
+
+async function flipCamera() {
+  if (mode !== 'cam' || switching) return;
+  switching = true;
+  const prev = { facing, camIdx };
+  try {
+    if (isTouch) facing = facing === 'user' ? 'environment' : 'user';
+    else camIdx = (camIdx + 1) % Math.max(1, cams.length);
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(camConstraints());
+    } catch (e) {
+      console.warn(e);
+      ({ facing, camIdx } = prev);
+      stream = await navigator.mediaDevices.getUserMedia(camConstraints());
+    }
+    video.srcObject = stream;
+    await video.play();
+    updateMirror();
+    skipMotion = 3;
+    const t = stream.getVideoTracks()[0];
+    status(`camera · ${t.getSettings().facingMode === 'environment' ? 'back' : t.label || 'front'}`.toLowerCase());
+  } catch (e) {
+    console.warn(e);
+    await setInput('mouse');
+  } finally { switching = false; }
+}
 
 async function setInput(want) {
   if (want === 'cam') {
     try {
       if (!stream) {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false,
-        });
+        stream = await navigator.mediaDevices.getUserMedia(camConstraints());
         video.srcObject = stream;
       }
       await video.play();
       mode = 'cam';
+      await listCams();
+      updateMirror();
     } catch (e) {
       console.warn(e);
       stream = null;
@@ -420,6 +477,7 @@ async function setInput(want) {
     mode = 'mouse';
     trail.length = 0;
   }
+  if (mode !== 'cam') $('#flip').hidden = $('#flip-cap').hidden = true;
   skipMotion = 2;   // ignore the frame-difference spike from swapping sources
   led('cam', mode === 'cam' ? 'on' : null);
   const b = $('#input');
@@ -439,6 +497,7 @@ async function toggleInput() {
   try { await setInput(mode === 'cam' ? 'mouse' : 'cam'); } finally { switching = false; }
 }
 $('#input').addEventListener('click', toggleInput);
+$('#flip').addEventListener('click', flipCamera);
 
 // ---------------------------------------------------------------- start
 // iOS: Web Audio is muted by the ring/silent switch unless the page's audio

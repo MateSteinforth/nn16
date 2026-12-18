@@ -199,13 +199,14 @@ button { font: inherit; color: inherit; }
 .enc-val { color: var(--ink); font-variant-numeric: tabular-nums; }
 
 /* ---------- root keyboard ---------- */
-.keyboard { position: relative; height: 54px; width: calc(7 * 26px); }
+.keyboard { position: relative; height: var(--kb-h, 84px); width: 182px; }
+.root-cell { gap: 8px; }
 .pk {
   position: absolute; top: 0; border: 0; padding: 0; cursor: pointer;
   border-radius: 0 0 4px 4px;
 }
-.pk.w { width: 25px; height: 54px; background: linear-gradient(#fff, #eceae4); box-shadow: 0 2px 0 var(--key-shadow), 0 0 0 1px rgba(0,0,0,.08); }
-.pk.b { width: 17px; height: 32px; background: linear-gradient(#3a3a3a, #1f1f1f); z-index: 2; box-shadow: 0 2px 0 #000; }
+.pk.w { width: calc(100% / 7 - 1px); height: 100%; background: linear-gradient(#fff, #eceae4); box-shadow: 0 2px 0 var(--key-shadow), 0 0 0 1px rgba(0,0,0,.08); }
+.pk.b { width: 9.4%; height: 60%; background: linear-gradient(#3a3a3a, #1f1f1f); z-index: 2; box-shadow: 0 2px 0 #000; }
 .pk::after {
   content: ""; position: absolute; left: 50%; bottom: 7px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%;
   background: transparent;
@@ -279,9 +280,19 @@ body { flex-direction: column; align-items: center; }
   .enc { width: auto; }
   .enc-label { font-size: 10px; letter-spacing: .02em; }
   .transport { width: 100%; align-items: center; }
-  .scale-cell { flex: 1; }
+  .panel { align-items: stretch; }
+  .root-cell { width: 150px; }
+  .root-cell .keyboard { width: 100%; flex: 1; height: auto; min-height: 70px; }
+  .scale-cell { flex: 1; min-width: 0; }
+  .scale-cell .key-small { padding: 0 9px; }
   .scale-cell .lcd { flex: 1; width: auto; }
-  .midi-cell { width: 100%; }
-  #midi-out { flex: 1; width: auto; }
+  /* midi in one line: labels above, controls below */
+  .midi-cell { width: 100%; display: grid; grid-template-columns: auto 1fr 40px 40px 40px; gap: 6px 8px; align-items: center; }
+  .midi-cell > .row, .midi-cell > .ch-labels { display: contents; }
+  .midi-cell > .cell-label:first-child { grid-column: 1 / 3; grid-row: 1; }
+  .ch-labels span { grid-row: 1; }
+  #midi-enable { grid-row: 2; grid-column: 1; }
+  #midi-out { grid-row: 2; grid-column: 2; width: auto; min-width: 0; }
+  .sel-ch { grid-row: 2; height: 28px; width: 40px; }
   .about { margin: 24px auto 32px; padding: 0 16px; }
 }

@@ -288,13 +288,13 @@ setupKnob($('#enc-vol'), { min: 0, max: 1, step: 0.01, value: P.vol, def: DEFAUL
   const blacks = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };  // pc → index of white key to its left
   whites.forEach((pc, i) => {
     const b = document.createElement('button');
-    b.className = 'pk w'; b.dataset.pc = pc; b.style.left = `${i * 26}px`;
+    b.className = 'pk w'; b.dataset.pc = pc; b.style.left = `${(i * 100) / 7}%`;
     b.setAttribute('aria-label', `root ${NOTE_NAMES[pc]}`);
     kb.appendChild(b);
   });
   for (const [pc, wi] of Object.entries(blacks)) {
     const b = document.createElement('button');
-    b.className = 'pk b'; b.dataset.pc = pc; b.style.left = `${wi * 26 + 17}px`;
+    b.className = 'pk b'; b.dataset.pc = pc; b.style.left = `calc(${((+wi + 1) * 100) / 7}% - 4.7%)`;
     b.setAttribute('aria-label', `root ${NOTE_NAMES[pc]}`);
     kb.appendChild(b);
   }

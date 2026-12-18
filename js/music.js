@@ -1,0 +1,223 @@
+// Scale mapping + step sequencer.
+// Reads continuous neuron activations (brain.out, 0..1) and turns them into
+// quantised, scale-locked note events on a 16th-note grid.
+
+export const SCALES = [
+  ['minor penta', [0, 3, 5, 7, 10]],
+  ['major penta', [0, 2, 4, 7, 9]],
+  ['major', [0, 2, 4, 5, 7, 9, 11]],
+  ['minor', [0, 2, 3, 5, 7, 8, 10]],
+  ['dorian', [0, 2, 3, 5, 7, 9, 10]],
+  ['phrygian', [0, 1, 3, 5, 7, 8, 10]],
+  ['lydian', [0, 2, 4, 6, 7, 9, 11]],
+  ['mixolydian', [0, 2, 4, 5, 7, 9, 10]],
+  ['harmonic min', [0, 2, 3, 5, 7, 8, 11]],
+  ['blues', [0, 3, 5, 6, 7, 10]],
+  ['hirajoshi', [0, 2, 3, 7, 8]],
+  ['whole tone', [0, 2, 4, 6, 8, 10]],
+];
+
+export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+export const noteName = (m) => NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+
+const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii'];
+const lerp = (a, b, t) => a + (b - a) * t;
+const mod = (a, n) => ((a % n) + n) % n;
+
+export class Sequencer {
+  constructor(ctx, brain, onEvent) {
+    this.ctx = ctx;
+    this.brain = brain;     // { out: Float32Array(16), gate: 0..1 }
+    this.onEvent = onEvent;
+
+    this.bpm = 96;
+    this.simplify = 0.5;
+    this.scale = SCALES[0][1];
+    this.root = 9;
+    this.octave = 0;
+    this.bassOn = true;
+
+    this.playing = false;
+    this.step = 0;
+    this.nextTime = 0;
+    this.timer = null;
+    this.history = [];      // [step, time] pairs for drawing the grid
+
+    this.armed = new Array(16).fill(true);
+    this.lastFire = new Int32Array(16).fill(-9999);
+    this.chord = 0;
+    this.lastLeadDeg = null;
+  }
+
+  get stepDur() { return 60 / this.bpm / 4; }
+  thr() { return lerp(0.45, 0.58, this.simplify); }
+
+  rootBase() {
+    let b = 60 + this.root;
+    if (this.root >= 6) b -= 12;
+    return b + 12 * this.octave;
+  }
+
+  // Sparse scales (pentatonic etc.) span more octaves over 16 neurons,
+  // so start them an octave lower to keep the top end pleasant.
+  leadBase() { return this.rootBase() - (this.scale.length <= 6 ? 12 : 0); }
+
+  // One neuron per scale step, lowest neuron = root.
+  degOf(k) { return k; }
+
+  degToMidi(deg, base) {
+    const len = this.scale.length;
+    return base + 12 * Math.floor(deg / len) + this.scale[mod(deg, len)];
+  }
+
+  midiOf(k) { return this.degToMidi(this.degOf(k), this.leadBase()); }
+
+  isChordTone(deg) {
+    const r = mod(deg - this.chord, this.scale.length);
+    return r === 0 || r === 2 || r === 4;
+  }
+
+  chordName() {
+    const len = this.scale.length;
+    const name = NOTE_NAMES[(this.root + this.scale[this.chord]) % 12];
+    if (len !== 7) return name;
+    const third = mod(this.scale[mod(this.chord + 2, 7)] - this.scale[this.chord], 12);
+    const r = ROMAN[this.chord];
+    return `${name} · ${third === 4 ? r.toUpperCase() : r}`;
+  }
+
+  start() {
+    if (this.playing) return;
+    this.playing = true;
+    this.step = 0;
+    this.nextTime = this.ctx.currentTime + 0.06;
+    this.timer = setInterval(() => this.pump(), 25);
+    this.pump();
+  }
+
+  stop() {
+    this.playing = false;
+    clearInterval(this.timer);
+    this.timer = null;
+    this.armed.fill(true);
+  }
+
+  pump() {
+    const now = this.ctx.currentTime;
+    if (this.nextTime < now - 0.2) this.nextTime = now + 0.05;  // recover after tab throttling
+    const ahead = now + 0.12;
+    while (this.nextTime < ahead) {
+      this.tick(this.step, this.nextTime);
+      this.nextTime += this.stepDur;
+      this.step++;
+    }
+  }
+
+  tick(step, t) {
+    this.history.push([step, t]);
+    if (this.history.length > 200) this.history.shift();
+    if (document.hidden) return;
+
+    const s = this.simplify;
+    const chordBars = s > 0.6 ? 2 : 1;
+    if (step % (16 * chordBars) === 0) this.pickChord();
+    if (this.bassOn) this.bassTick(step, t, s);
+    this.leadTick(step, t, s);
+  }
+
+  leadTick(step, t, s) {
+    const out = this.brain.out;
+    const div = s < 0.3 ? 1 : s < 0.7 ? 2 : 4;          // 16ths → 8ths → quarters
+    if (step % div) return;
+
+    const thr = this.thr();
+    const hyst = 0.08;
+    const maxV = Math.max(1, Math.round(lerp(5, 1, s)));  // polyphony limit
+    const rearm = div * Math.round(lerp(2, 4, s));
+
+    const cands = [];
+    for (let k = 0; k < 16; k++) {
+      if (!this.armed[k] && (out[k] < thr - hyst || step - this.lastFire[k] >= rearm)) this.armed[k] = true;
+      if (!this.armed[k] || out[k] <= thr) continue;
+      const deg = this.degOf(k);
+      let sc = out[k];
+      sc += this.isChordTone(deg) ? 0.3 * s : -0.15 * s;
+      if (this.lastLeadDeg !== null) sc -= 0.03 * s * Math.abs(deg - this.lastLeadDeg);
+      cands.push([sc, k, deg]);
+    }
+    // Calm end: if nothing crossed threshold but you're moving, still play the
+    // strongest chord-friendly neuron so "simple" never means "silent".
+    if (!cands.length && s > 0.5 && this.brain.gate > 0.15) {
+      let best = null;
+      for (let k = 0; k < 16; k++) {
+        if (!this.armed[k] || out[k] < 0.22) continue;
+        const deg = this.degOf(k);
+        const sc = out[k] + (this.isChordTone(deg) ? 0.3 : 0);
+        if (!best || sc > best[0]) best = [sc, k, deg];
+      }
+      if (best) cands.push(best);
+    }
+    cands.sort((a, b) => b[0] - a[0]);
+
+    const base = this.leadBase();
+    const used = new Set();
+    const sd = this.stepDur;
+    for (const [, k, deg] of cands) {
+      if (used.size >= maxV) break;
+      const midi = this.degToMidi(deg, base);
+      if (used.has(midi)) continue;
+      used.add(midi);
+      this.armed[k] = false;
+      this.lastFire[k] = step;
+      const vel = Math.min(127, Math.round(45 + out[k] * 70 + (step % 4 === 0 ? 12 : 0)));
+      const dur = div * sd * lerp(0.45, 0.95, s) * (1 + 0.5 * s * out[k]);
+      this.onEvent({ voice: 'lead', time: t, dur, midi, vel, row: k });
+      this.lastLeadDeg = deg;
+    }
+  }
+
+  bassTick(step, t, s) {
+    const gate = this.brain.gate;
+    if (gate < 0.06) return;
+    const base = this.rootBase() - 24;
+    const root = this.degToMidi(this.chord, base);
+    const pc = this.scale[this.chord];
+    const fifth = root + (this.scale.includes((pc + 7) % 12) ? 7 : 12);
+    const sd = this.stepDur;
+    const bs = step % 16;
+    let midi = null, dur = 0;
+
+    if (s > 0.66) {
+      if (bs === 0) { midi = root; dur = 16 * sd * 0.95; }
+    } else if (s > 0.33) {
+      if (bs === 0) { midi = root; dur = 8 * sd * 0.9; }
+      else if (bs === 8) { midi = gate > 0.3 ? fifth : root; dur = 8 * sd * 0.9; }
+    } else {
+      const pattern = { 0: root, 3: root, 6: fifth, 8: root, 11: root + 12, 14: fifth };
+      if (bs in pattern && (bs === 0 || bs === 8 || gate > 0.4)) { midi = pattern[bs]; dur = 2 * sd * 0.8; }
+    }
+    if (midi === null) return;
+    this.onEvent({ voice: 'bass', time: t, dur, midi, vel: bs % 8 === 0 ? 100 : 82, row: -1 });
+  }
+
+  pickChord() {
+    const len = this.scale.length;
+    const out = this.brain.out;
+    const s = this.simplify;
+    if (this.brain.gate < 0.05) { this.chord = 0; return; }
+    const cands = len === 7 ? [0, 3, 4, 5, 1, 2] : Array.from({ length: len }, (_, i) => i);
+    const prior = len === 7 ? { 0: 0.35, 3: 0.25, 4: 0.25, 5: 0.2, 1: 0.1, 2: 0.05 } : { 0: 0.3 };
+    let best = this.chord, bestSc = -Infinity;
+    for (const c of cands) {
+      let sc = (prior[c] || 0) * (0.5 + s);
+      for (let k = 0; k < 16; k++) {
+        const r = mod(this.degOf(k) - c, len);
+        if (r === 0 || r === 2 || r === 4) sc += out[k] * 0.15;
+      }
+      sc += Math.random() * lerp(0.5, 0.15, s);
+      if (c === this.chord) sc -= 0.1;
+      if (sc > bestSc) { bestSc = sc; best = c; }
+    }
+    this.chord = best;
+  }
+}

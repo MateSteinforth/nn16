@@ -1,0 +1,415 @@
+import { Net, N_OUT } from './net.js';
+import { Sequencer, SCALES, NOTE_NAMES, noteName } from './music.js';
+import { Synth } from './synth.js';
+import { Midi } from './midi.js';
+import { Viz } from './viz.js';
+import { NetView3D } from './viz3d.js';
+import { setupKnob } from './ui.js';
+
+const $ = (s) => document.querySelector(s);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const sigmoid = (x) => 1 / (1 + Math.exp(-x));
+
+// ---------------------------------------------------------------- settings
+const DEFAULTS = {
+  bpm: 96, sens: 0.5, guide: 0.4, tone: 0.5, simplify: 0.55, vol: 0.8,
+  scale: 0, root: 9, octave: 0, bass: true, audio: true, leadCh: 0, bassCh: 1,
+};
+let P = { ...DEFAULTS };
+try { P = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('nn16') || '{}') }; } catch (_) { /* ignore */ }
+P.scale = clamp(P.scale | 0, 0, SCALES.length - 1);
+const save = () => { try { localStorage.setItem('nn16', JSON.stringify(P)); } catch (_) { /* ignore */ } };
+
+// ---------------------------------------------------------------- state
+const brain = { out: new Float32Array(N_OUT), gate: 0 };
+// Network in 3D (Three.js) between 2D input + sequencer panels.
+// Falls back to the all-2D view if WebGL can't start.
+let net3d = null, viz;
+try { net3d = new NetView3D($('#gl')); viz = new Viz($('#viz'), { network: false }); }
+catch (e) { console.warn('3d view unavailable, using 2d', e); $('#gl').remove(); viz = new Viz($('#viz')); }
+const net = new Net();
+const midi = new Midi();
+let ctx = null, synth = null, seq = null;
+let mode = null;              // 'cam' | 'mouse'
+let netFailed = false;
+
+const video = Object.assign(document.createElement('video'), { playsInline: true, muted: true });
+const srcCanvas = Object.assign(document.createElement('canvas'), { width: 224, height: 224 });
+const sctx = srcCanvas.getContext('2d');
+const motCanvas = Object.assign(document.createElement('canvas'), { width: 64, height: 48 });
+const mctx = motCanvas.getContext('2d', { willReadFrequently: true });
+const gray = new Uint8Array(64 * 48);
+const prevGray = new Uint8Array(64 * 48);
+const motionMap = new Uint8Array(64 * 48);
+let motion = 0, cx = 0.5;
+const ptr = { x: 0.5, y: 0.5 };
+const trail = [];
+
+// ---------------------------------------------------------------- status
+const status = (msg) => { $('#status').textContent = msg; };
+const led = (id, cls) => {
+  const el = $(`#led-${id}`);
+  el.classList.remove('on', 'ok');
+  if (cls) el.classList.add(cls);
+};
+const ovMsg = (msg) => { $('#ov-msg').textContent = msg; };
+
+// ---------------------------------------------------------------- input
+function drawSource(now) {
+  if (mode === 'cam' && video.readyState >= 2) {
+    const vw = video.videoWidth, vh = video.videoHeight, s = Math.min(vw, vh);
+    sctx.save(); sctx.translate(224, 0); sctx.scale(-1, 1);
+    sctx.drawImage(video, (vw - s) / 2, (vh - s) / 2, s, s, 0, 0, 224, 224);
+    sctx.restore();
+    mctx.save(); mctx.translate(64, 0); mctx.scale(-1, 1);
+    mctx.drawImage(video, 0, 0, vw, vh, 0, 0, 64, 48);
+    mctx.restore();
+    return true;
+  }
+  if (mode === 'mouse') {
+    const g = sctx;
+    g.fillStyle = '#3b3b3b'; g.fillRect(0, 0, 224, 224);
+    g.fillStyle = '#6c6c6c'; g.fillRect(18, 140, 64, 84);
+    g.fillStyle = '#1e1e1e'; g.beginPath(); g.arc(172, 58, 30, 0, 7); g.fill();
+    trail.push({ x: ptr.x * 224, y: ptr.y * 224 });
+    if (trail.length > 14) trail.shift();
+    trail.forEach((p, i) => {
+      const a = (i + 1) / trail.length;
+      g.fillStyle = `hsl(${(now / 20 + i * 12) % 360} 80% ${25 + a * 55}%)`;
+      g.beginPath(); g.arc(p.x, p.y, 6 + a * 22, 0, 7); g.fill();
+    });
+    mctx.drawImage(srcCanvas, 0, 0, 64, 48);
+    return true;
+  }
+  return false;
+}
+
+function computeMotion() {
+  const d = mctx.getImageData(0, 0, 64, 48).data;
+  let cnt = 0, sx = 0;
+  for (let i = 0; i < 3072; i++) {
+    const p = i * 4;
+    const v = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+    gray[i] = v;
+    const m = Math.abs(v - prevGray[i]) > 22 ? 1 : 0;
+    motionMap[i] = m;
+    if (m) { cnt++; sx += i % 64; }
+    prevGray[i] = v;
+  }
+  motion = cnt / 3072;
+  if (cnt > 6) cx += 0.25 * (sx / cnt / 63 - cx);
+}
+
+// Turn network output + motion into the 16 smoothed note activations.
+function updateBrain() {
+  const sensK = 0.4 + P.sens * 2.1;
+  const gateT = clamp(((motion - 0.004) * sensK) / 0.05, 0, 1);
+  brain.gate += (gateT > brain.gate ? 0.35 : 0.04) * (gateT - brain.gate);
+  const guide = net.ready ? P.guide : 1;
+  const alpha = lerp(0.55, 0.18, P.simplify);
+  // soft on/off: modest movement opens the full range, stillness = silence
+  const knee = Math.pow(clamp(brain.gate / 0.3, 0, 1), 0.7);
+  for (let k = 0; k < N_OUT; k++) {
+    // ~25% of neurons sit above threshold while you move.
+    const netT = net.ready ? sigmoid(2.2 * net.outZ[k] - 0.8) : 0;
+    // "guide": horizontal motion position steers pitch (left = low).
+    const gauss = Math.exp(-((k / 15 - cx) ** 2) / (2 * 0.09 * 0.09));
+    const steer = Math.max(0.5 * netT, gauss * (0.6 + 0.4 * netT));
+    const mix = (1 - guide) * netT + guide * steer;
+    const target = clamp(mix, 0, 1) * knee;
+    brain.out[k] += alpha * (target - brain.out[k]);
+  }
+}
+
+// ---------------------------------------------------------------- events → sound
+function onEvent(e) {
+  if (synth && P.audio) synth[e.voice](e.midi, e.vel, e.time, e.dur);
+  if (midi.port) {
+    const lat = ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
+    const ts = performance.now() + (e.time - ctx.currentTime) * 1000 + lat;
+    midi.note(e.voice === 'lead' ? P.leadCh : P.bassCh, e.midi, e.vel, ts, e.dur * 1000);
+  }
+  viz.addEvent(e);
+}
+
+// ---------------------------------------------------------------- render loop
+let lastT = performance.now(), fps = 60, netMs = 0, idleT = 0;
+const fakeLayers = [12, 16, 20, 24].map((n, i) => ({ label: `pw·${['02', '05', '09', '13'][i]}`, ch: [32, 64, 128, 256][i], act: new Float32Array(n) }));
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = now - lastT; lastT = now;
+  fps = lerp(fps, 1000 / Math.max(1, dt), 0.05);
+
+  if (mode && drawSource(now)) {
+    computeMotion();
+    if (net.ready && !net.busy) {
+      const t0 = performance.now();
+      net.infer(srcCanvas).then((ok) => { if (ok) netMs = lerp(netMs, performance.now() - t0, 0.1); })
+        .catch((e) => console.error(e));
+    }
+    updateBrain();
+  } else {
+    // idle animation behind the start screen
+    idleT += dt / 1000;
+    fakeLayers.forEach((L, li) => L.act.forEach((_, i) => {
+      L.act[i] = 0.5 + 0.5 * Math.sin(idleT * (0.6 + li * 0.2) + i * 0.9 + li);
+    }));
+    for (let k = 0; k < N_OUT; k++) brain.out[k] = 0.3 + 0.3 * Math.sin(idleT * 0.8 + k * 0.5);
+  }
+  const st = buildState();
+  if (net3d) st.netLabels = net3d.draw(st, viz.layout(st.layers));
+  viz.draw(st);
+}
+
+function buildState() {
+  const at = ctx ? ctx.currentTime : performance.now() / 1000;
+  let curStep = 0;
+  const hist = seq ? seq.history : [];
+  for (let i = hist.length - 1; i >= 0; i--) if (hist[i][1] <= at) { curStep = hist[i][0] % 16; break; }
+  const s = seq || shadowSeq;
+  const rowLabels = [], chordRows = [];
+  for (let k = 0; k < N_OUT; k++) {
+    rowLabels.push(noteName(s.midiOf(k)));
+    chordRows.push(s.isChordTone(s.degOf(k)));
+  }
+  const using = mode === 'cam' ? 'cam' : mode === 'mouse' ? 'ptr' : '—';
+  return {
+    now: at,
+    gray: mode ? gray : null,
+    motionMap: mode ? motionMap : null,
+    layers: net.ready ? net.layers : fakeLayers,
+    fm: net.ready ? net.fm : null,
+    out: brain.out,
+    gate: brain.gate,
+    cx,
+    guide: net.ready ? P.guide : 1,
+    thr: s.thr(),
+    history: hist,
+    win: (16 * 60) / P.bpm,
+    rowLabels, chordRows,
+    chordLabel: seq ? seq.chordName() : '',
+    bpm: P.bpm,
+    simplify: P.simplify,
+    scaleName: SCALES[P.scale][0],
+    rootName: NOTE_NAMES[P.root],
+    bassOn: P.bass,
+    playing: !!(seq && seq.playing),
+    curStep,
+    perf: `${using} · ${Math.round(fps)}fps${net.ready ? ` · net ${Math.round(netMs)}ms` : netFailed ? ' · net off' : ''}`,
+  };
+}
+
+// A sequencer without an audio context, just for labels before start.
+const shadowSeq = new Sequencer({ currentTime: 0 }, brain, () => {});
+
+// ---------------------------------------------------------------- apply settings
+function apply() {
+  for (const s of [seq, shadowSeq]) {
+    if (!s) continue;
+    s.bpm = P.bpm; s.simplify = P.simplify; s.scale = SCALES[P.scale][1];
+    s.root = P.root; s.octave = P.octave; s.bassOn = P.bass;
+  }
+  if (synth) {
+    synth.setBpm(P.bpm); synth.setTone(P.tone); synth.setVolume(P.vol); synth.setMuted(!P.audio);
+  }
+  midi.leadCh = P.leadCh; midi.bassCh = P.bassCh;
+  $('#scale-name').textContent = SCALES[P.scale][0];
+  $('#oct-val').textContent = (P.octave > 0 ? '+' : '') + P.octave;
+  $('#simplify-val').textContent = `${Math.round(P.simplify * 100)}%`;
+  $('#audio').setAttribute('aria-pressed', P.audio);
+  $('#bass').setAttribute('aria-pressed', P.bass);
+  document.querySelectorAll('.pk').forEach((k) => {
+    const sel = +k.dataset.pc === P.root;
+    k.classList.toggle('sel', sel);
+    k.setAttribute('aria-pressed', sel);
+  });
+  led('audio', ctx && P.audio ? 'on' : null);
+  save();
+}
+
+function updatePlay() {
+  const on = !!(seq && seq.playing);
+  $('#play').classList.toggle('playing', on);
+  $('#play-glyph').textContent = on ? '■' : '▶';
+}
+
+// ---------------------------------------------------------------- controls
+setupKnob($('#enc-bpm'), { min: 60, max: 160, step: 1, value: P.bpm, def: DEFAULTS.bpm, format: (v) => `${v}`, onChange: (v) => { P.bpm = v; apply(); } });
+setupKnob($('#enc-sens'), { min: 0, max: 1, step: 0.01, value: P.sens, def: DEFAULTS.sens, format: (v) => `${Math.round(v * 100)}`, onChange: (v) => { P.sens = v; apply(); } });
+setupKnob($('#enc-guide'), { min: 0, max: 1, step: 0.01, value: P.guide, def: DEFAULTS.guide, format: (v) => `${Math.round(v * 100)}`, onChange: (v) => { P.guide = v; apply(); } });
+setupKnob($('#enc-tone'), { min: 0, max: 1, step: 0.01, value: P.tone, def: DEFAULTS.tone, format: (v) => `${Math.round(v * 100)}`, onChange: (v) => { P.tone = v; apply(); } });
+
+const simp = $('#simplify');
+simp.value = P.simplify;
+simp.addEventListener('input', () => { P.simplify = +simp.value; apply(); });
+const vol = $('#vol');
+vol.value = P.vol;
+vol.addEventListener('input', () => { P.vol = +vol.value; apply(); });
+
+// root keyboard: one octave, white + black keys
+(function buildKeyboard() {
+  const kb = $('#keyboard');
+  const whites = [0, 2, 4, 5, 7, 9, 11];
+  const blacks = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };  // pc → index of white key to its left
+  whites.forEach((pc, i) => {
+    const b = document.createElement('button');
+    b.className = 'pk w'; b.dataset.pc = pc; b.style.left = `${i * 26}px`;
+    b.setAttribute('aria-label', `root ${NOTE_NAMES[pc]}`);
+    kb.appendChild(b);
+  });
+  for (const [pc, wi] of Object.entries(blacks)) {
+    const b = document.createElement('button');
+    b.className = 'pk b'; b.dataset.pc = pc; b.style.left = `${wi * 26 + 17}px`;
+    b.setAttribute('aria-label', `root ${NOTE_NAMES[pc]}`);
+    kb.appendChild(b);
+  }
+  kb.addEventListener('click', (e) => {
+    const k = e.target.closest('.pk');
+    if (!k) return;
+    P.root = +k.dataset.pc; apply();
+  });
+})();
+
+const stepScale = (d) => { P.scale = (P.scale + d + SCALES.length) % SCALES.length; apply(); };
+$('#scale-prev').addEventListener('click', () => stepScale(-1));
+$('#scale-next').addEventListener('click', () => stepScale(1));
+$('#oct-down').addEventListener('click', () => { P.octave = Math.max(-2, P.octave - 1); apply(); });
+$('#oct-up').addEventListener('click', () => { P.octave = Math.min(2, P.octave + 1); apply(); });
+$('#bass').addEventListener('click', () => { P.bass = !P.bass; apply(); });
+$('#audio').addEventListener('click', () => { P.audio = !P.audio; apply(); });
+$('#panic').addEventListener('click', panic);
+$('#play').addEventListener('click', togglePlay);
+
+function panic() {
+  midi.panic();
+  if (synth) { synth.setMuted(true); setTimeout(() => apply(), 120); }
+}
+
+async function togglePlay() {
+  if (!seq) { await start(false); return; }
+  if (seq.playing) { seq.stop(); midi.panic(); } else { await ctx.resume(); seq.start(); }
+  updatePlay();
+}
+
+// MIDI
+for (const id of ['#ch-lead', '#ch-bass']) {
+  const sel = $(id);
+  for (let c = 0; c < 16; c++) sel.add(new Option(String(c + 1), c));
+}
+$('#ch-lead').value = P.leadCh;
+$('#ch-bass').value = P.bassCh;
+$('#ch-lead').addEventListener('change', (e) => { midi.panic(); P.leadCh = +e.target.value; apply(); });
+$('#ch-bass').addEventListener('change', (e) => { midi.panic(); P.bassCh = +e.target.value; apply(); });
+
+function fillPorts() {
+  const sel = $('#midi-out');
+  const cur = midi.port ? midi.port.id : sel.value;
+  sel.innerHTML = '';
+  sel.add(new Option('— none —', ''));
+  for (const o of midi.outputs()) sel.add(new Option(o.name, o.id));
+  sel.disabled = false;
+  sel.value = midi.outputs().some((o) => o.id === cur) ? cur : '';
+  if (!sel.value && midi.outputs().length) { sel.value = midi.outputs()[0].id; }
+  midi.select(sel.value);
+  led('midi', midi.port ? 'on' : null);
+}
+midi.onchange = fillPorts;
+$('#midi-enable').addEventListener('click', async () => {
+  try {
+    await midi.enable();
+    $('#midi-enable').setAttribute('aria-pressed', 'true');
+    fillPorts();
+    status(midi.outputs().length ? 'midi ready' : 'midi on · no output ports found (mac: enable the IAC driver)');
+  } catch (e) {
+    status(e.message || 'midi permission denied');
+  }
+});
+$('#midi-out').addEventListener('change', (e) => {
+  midi.select(e.target.value);
+  led('midi', midi.port ? 'on' : null);
+});
+
+// keyboard shortcuts
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, select, textarea')) return;
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'm' || e.key === 'M') { P.audio = !P.audio; apply(); }
+  else if (e.key === 'ArrowLeft') stepScale(-1);
+  else if (e.key === 'ArrowRight') stepScale(1);
+  else if (e.key === 'Escape') panic();
+});
+
+// pointer input (fallback mode, also nice on touch screens)
+$('#screen').addEventListener('pointermove', (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  ptr.x = clamp((e.clientX - r.left) / r.width, 0, 1);
+  ptr.y = clamp((e.clientY - r.top) / r.height, 0, 1);
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { brain.gate = 0; brain.out.fill(0); midi.panic(); }
+});
+
+// ---------------------------------------------------------------- start
+async function start(useCam) {
+  $('#start-cam').disabled = $('#start-mouse').disabled = true;
+  ovMsg('booting…');
+  try {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+      synth = new Synth(ctx);
+      seq = new Sequencer(ctx, brain, onEvent);
+    }
+    await ctx.resume();
+    apply();
+
+    mode = 'mouse';
+    if (useCam) {
+      try {
+        ovMsg('waiting for camera permission…');
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false,
+        });
+        video.srcObject = stream;
+        await video.play();
+        mode = 'cam';
+        led('cam', 'on');
+      } catch (e) {
+        console.warn(e);
+        status('camera unavailable · using pointer input');
+      }
+    }
+
+    if (!net.ready && !netFailed) {
+      ovMsg('loading network…');
+      try {
+        await net.load('model/mobilenet_v1_025/model.json', (p) => ovMsg(`loading network ${Math.round(p * 100)}%`));
+        led('net', 'ok');
+      } catch (e) {
+        console.error(e);
+        netFailed = true;
+        status('network failed to load · motion-only mode');
+      }
+    }
+
+    $('#overlay').classList.add('hidden');
+    seq.start();
+    updatePlay();
+    if (mode === 'mouse') status(netFailed ? 'pointer mode · motion only' : 'pointer mode · move across the screen');
+    else if (!netFailed) status('move to play · try simplify + guide');
+  } catch (e) {
+    console.error(e);
+    ovMsg(`error: ${e.message}`);
+    $('#start-cam').disabled = $('#start-mouse').disabled = false;
+  }
+}
+
+$('#start-cam').addEventListener('click', () => start(true));
+$('#start-mouse').addEventListener('click', () => start(false));
+
+window.nn16 = { brain, net, viz, net3d, P };  // handy for poking around in devtools
+apply();
+if (!midi.supported) $('#midi-enable').title = 'web midi is not available in this browser';
+requestAnimationFrame(frame);

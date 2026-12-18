@@ -20,6 +20,16 @@ export const SCALES = [
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 export const noteName = (m) => NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
 
+// How much musical complexity each note source gets. Fewer nodes → fewer
+// notes, one voice, slower grid; more nodes → wide range, polyphony, 16ths.
+export const SOURCES = {
+  mix: { n: 16, complexity: 0.6 },
+  0: { n: 4, complexity: 0 },
+  1: { n: 8, complexity: 0.33 },
+  2: { n: 16, complexity: 0.66 },
+  3: { n: 32, complexity: 1 },
+};
+
 const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii'];
 const lerp = (a, b, t) => a + (b - a) * t;
 const mod = (a, n) => ((a % n) + n) % n;
@@ -43,14 +53,18 @@ export class Sequencer {
     this.timer = null;
     this.history = [];      // [step, time] pairs for drawing the grid
 
-    this.armed = new Array(16).fill(true);
-    this.lastFire = new Int32Array(16).fill(-9999);
+    this.nNotes = 16;
+    this.complexity = 0.6;
+    this.armed = new Array(32).fill(true);
+    this.lastFire = new Int32Array(32).fill(-9999);
     this.chord = 0;
     this.lastLeadDeg = null;
   }
 
   get stepDur() { return 60 / this.bpm / 4; }
-  thr() { return lerp(0.45, 0.58, this.simplify); }
+  // Simplify fader, shifted by the source layer's complexity.
+  sEff() { return Math.min(1, Math.max(0, this.simplify + (0.5 - this.complexity) * 0.8)); }
+  thr() { return lerp(0.45, 0.58, this.sEff()); }
 
   rootBase() {
     let b = 60 + this.root;
@@ -58,12 +72,23 @@ export class Sequencer {
     return b + 12 * this.octave;
   }
 
-  // Sparse scales (pentatonic etc.) span more octaves over 16 neurons,
-  // so start them an octave lower to keep the top end pleasant.
-  leadBase() { return this.rootBase() - (this.scale.length <= 6 ? 12 : 0); }
+  // Highest scale degree used: at most ~4 octaves.
+  maxDeg() { return Math.min(this.nNotes, 4 * this.scale.length + 1); }
 
-  // One neuron per scale step, lowest neuron = root.
-  degOf(k) { return k; }
+  // Centre the range: wide sources start lower.
+  leadBase() {
+    const octs = this.maxDeg() / this.scale.length;
+    return this.rootBase() - 12 * Math.max(0, Math.round((octs - 2) / 2));
+  }
+
+  // 4 notes = a chord (root, 3rd, 5th, octave); otherwise one neuron per scale
+  // step, lowest = root, folded into the range so very wide sources share notes.
+  degOf(k) {
+    const len = this.scale.length;
+    if (this.nNotes <= 4) return [0, 2, 4, len][k] ?? k;
+    const n = this.nNotes, m = this.maxDeg();
+    return n <= m ? k : Math.floor((k * m) / n);
+  }
 
   degToMidi(deg, base) {
     const len = this.scale.length;
@@ -118,7 +143,7 @@ export class Sequencer {
     if (this.history.length > 200) this.history.shift();
     if (document.hidden) return;
 
-    const s = this.simplify;
+    const s = this.sEff();
     const chordBars = s > 0.6 ? 2 : 1;
     if (step % (16 * chordBars) === 0) this.pickChord();
     if (this.bassOn) this.bassTick(step, t, s);
@@ -132,11 +157,11 @@ export class Sequencer {
 
     const thr = this.thr();
     const hyst = 0.08;
-    const maxV = Math.max(1, Math.round(lerp(5, 1, s)));  // polyphony limit
+    const maxV = Math.max(1, Math.min(Math.ceil(this.nNotes / 5), Math.round(lerp(6, 1, s))));  // polyphony limit
     const rearm = div * Math.round(lerp(2, 4, s));
 
     const cands = [];
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < this.nNotes; k++) {
       if (!this.armed[k] && (out[k] < thr - hyst || step - this.lastFire[k] >= rearm)) this.armed[k] = true;
       if (!this.armed[k] || out[k] <= thr) continue;
       const deg = this.degOf(k);
@@ -149,7 +174,7 @@ export class Sequencer {
     // strongest chord-friendly neuron so "simple" never means "silent".
     if (!cands.length && s > 0.5 && this.brain.gate > 0.15) {
       let best = null;
-      for (let k = 0; k < 16; k++) {
+      for (let k = 0; k < this.nNotes; k++) {
         if (!this.armed[k] || out[k] < 0.22) continue;
         const deg = this.degOf(k);
         const sc = out[k] + (this.isChordTone(deg) ? 0.3 : 0);
@@ -203,14 +228,14 @@ export class Sequencer {
   pickChord() {
     const len = this.scale.length;
     const out = this.brain.out;
-    const s = this.simplify;
+    const s = this.sEff();
     if (this.brain.gate < 0.05) { this.chord = 0; return; }
     const cands = len === 7 ? [0, 3, 4, 5, 1, 2] : Array.from({ length: len }, (_, i) => i);
     const prior = len === 7 ? { 0: 0.35, 3: 0.25, 4: 0.25, 5: 0.2, 1: 0.1, 2: 0.05 } : { 0: 0.3 };
     let best = this.chord, bestSc = -Infinity;
     for (const c of cands) {
       let sc = (prior[c] || 0) * (0.5 + s);
-      for (let k = 0; k < 16; k++) {
+      for (let k = 0; k < this.nNotes; k++) {
         const r = mod(this.degOf(k) - c, len);
         if (r === 0 || r === 2 || r === 4) sc += out[k] * 0.15;
       }

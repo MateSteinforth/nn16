@@ -4,13 +4,14 @@
 // vector, normalise those online, and project the deep layers onto 16
 // "note neurons" with a fixed sparse random matrix.
 
-export const N_OUT = 16;
+export const N_OUT = 32;   // max note neurons (pw·13 drives 32)
 
 const TAPS = [
-  { name: 'conv_pw_2_relu',  label: 'pw·02', show: 16 },
-  { name: 'conv_pw_5_relu',  label: 'pw·05', show: 16 },
-  { name: 'conv_pw_9_relu',  label: 'pw·09', show: 20 },
-  { name: 'conv_pw_13_relu', label: 'pw·13', show: 24 },
+  // displayed nodes double per tap, like the real channel counts (32→64→128→256)
+  { name: 'conv_pw_2_relu',  label: 'pw·02', show: 4 },
+  { name: 'conv_pw_5_relu',  label: 'pw·05', show: 8 },
+  { name: 'conv_pw_9_relu',  label: 'pw·09', show: 16 },
+  { name: 'conv_pw_13_relu', label: 'pw·13', show: 32 },
 ];
 
 export function mulberry32(a) {
@@ -92,7 +93,7 @@ export class Net {
     if (this.source === 'mix') {
       const rng = mulberry32(1337);
       const srcStart = this.offsets[2], srcLen = this.sizes[2] + this.sizes[3];
-      for (let k = 0; k < N_OUT; k++) {
+      for (let k = 0; k < 16; k++) {
         const idx = new Int32Array(32), w = new Float32Array(32);
         for (let j = 0; j < 32; j++) { idx[j] = srcStart + Math.floor(rng() * srcLen); w[j] = rng() * 2 - 1; }
         this.proj.push({ idx, w });
@@ -101,13 +102,14 @@ export class Net {
     } else {
       const L = this.layers[this.source], o = this.offsets[this.source];
       const nodes = [];
-      for (let k = 0; k < N_OUT; k++) {
-        const ni = k % L.show.length;
+      for (let k = 0; k < L.show.length; k++) {
+        const ni = k;
         nodes.push(ni);
         this.proj.push({ idx: Int32Array.of(o + L.show[ni]), w: Float32Array.of(1) });
       }
       this.noteMap = { layer: this.source, nodes };
     }
+    this.nOut = this.proj.length;
     this.oMean.fill(0); this.oVar.fill(1); this.oFrames = 0;   // re-learn output ranges quickly
   }
 
@@ -180,7 +182,7 @@ export class Net {
     // Note neurons: mix of "what the scene is" (z) and "what is changing" (dz).
     this.oFrames++;
     const oa = this.oFrames < 40 ? 1 / this.oFrames : 0.01;
-    for (let k = 0; k < N_OUT; k++) {
+    for (let k = 0; k < this.proj.length; k++) {
       const { idx, w } = this.proj[k];
       let pre = 0;
       for (let j = 0; j < idx.length; j++) pre += w[j] * (0.35 * z[idx[j]] + dz[idx[j]]);

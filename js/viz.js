@@ -7,6 +7,7 @@ const C = {
 };
 const LAYER_COL = [C.blue, C.green, C.hi, C.pink];
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const BASS = 32;   // event row index for the bass voice
 const FONT = '10px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
 
 function rng(seed) {
@@ -57,7 +58,7 @@ export class Viz {
   }
 
   addEvent(e) {
-    this.events.push({ t0: e.time, t1: e.time + e.dur, row: e.voice === 'bass' ? 16 : e.row, vel: e.vel, midi: e.midi });
+    this.events.push({ t0: e.time, t1: e.time + e.dur, row: e.voice === 'bass' ? BASS : e.row, vel: e.vel, midi: e.midi });
     if (this.events.length > 600) this.events.splice(0, this.events.length - 600);
   }
 
@@ -76,12 +77,12 @@ export class Viz {
     }
   }
 
-  layout(layers) {
+  layout(layers, n = 16) {
     const W = this.W, H = this.H;
     const pad = 16, top = 34, bot = H - 30;
     // thumbnail (0.75·w) + maps (≈0.25·w) + top-5 block must fit the height
-    const inW = Math.max(90, Math.min(200, W * 0.16, (bot - top - 170) / 1.0));
-    const thH = inW * 0.75;
+    const inW = Math.max(90, Math.min(200, W * 0.16, (bot - top - 168) / 1.25));
+    const thH = inW;   // square: the exact 224×224 crop the network sees
     const fmS = (inW - 9) / 4;
     const clsH = 112;   // "model sees" top-5 block under the feature maps
     const inH = thH + 22 + fmS + 22 + clsH;
@@ -90,7 +91,7 @@ export class Viz {
     const outX = Math.round(W * (W < 900 ? 0.64 : 0.56));
     const rollX0 = outX + 52, rollX1 = W - pad;
     const rTop = top + 2, rBot = bot - 24;
-    const rowH = (rBot - rTop) / 16;
+    const rowH = (rBot - rTop) / n;
     const rowY = (k) => rBot - (k + 0.5) * rowH;
     const bassY = bot - 9;
 
@@ -101,15 +102,15 @@ export class Viz {
       const span = Math.min(bot - top - 16, n * 20);
       return (top + bot) / 2 - span / 2 + (span * (i + 0.5)) / n;
     };
-    const counts = [5, ...layers.map((L) => L.act.length), 16];
+    const counts = [5, ...layers.map((L) => L.act.length), n];
     const midX0 = inX + inW + 14, midX1 = outX - 46;
     // where network edges attach: thumbnail edge / meter edge (2D mode),
     // or the panel boundaries (3D mode, where 2D stubs bridge the gap)
     const inPts = Array.from({ length: 5 }, (_, i) => [this.network ? inX + inW : midX0, inY + (thH * (i + 0.5)) / 5]);
-    const outPts = Array.from({ length: 16 }, (_, k) => [this.network ? outX - 40 : midX1, rowY(k)]);
+    const outPts = Array.from({ length: n }, (_, k) => [this.network ? outX - 40 : midX1, rowY(k)]);
     return {
       W, H, pad, top, bot, inW, thH, fmS, inX, inY, outX, rollX0, rollX1, rTop, rBot, rowH, rowY, bassY,
-      nL, colX, nodeY, counts, inPts, outPts, mid: { x0: midX0, x1: midX1, y0: top - 6, y1: bot + 4 },
+      n, nL, colX, nodeY, counts, inPts, outPts, mid: { x0: midX0, x1: midX1, y0: top - 6, y1: bot + 4 },
     };
   }
 
@@ -119,26 +120,21 @@ export class Viz {
     const layers = S.layers;
     const {
       pad, top, bot, inW, thH, fmS, inX, inY, outX, rollX0, rollX1, rTop, rBot, rowH, rowY, bassY,
-      nL, colX, nodeY, counts, inPts, mid,
-    } = this.layout(layers);
+      n, nL, colX, nodeY, counts, inPts, mid,
+    } = this.layout(layers, S.nNotes || 16);
     const now = S.now;
 
     g.setTransform(1, 0, 0, 1, 0, 0);
     if (this.network) {
       g.drawImage(this.bg, 0, 0);
     } else {
-      // opaque panels left/right/top/bottom; middle stays clear for the 3D view
+      // translucent panels left/right; the background scroller shows through
+      // fully in the middle (3D) and faintly behind the 2D panels
       const d = this.dpr;
       g.clearRect(0, 0, this.c.width, this.c.height);
-      const blit = (x, y, w, h) => {
-        const X = Math.max(0, Math.round(x * d)), Y = Math.max(0, Math.round(y * d));
-        const ww = Math.min(this.c.width - X, Math.round(w * d)), hh = Math.min(this.c.height - Y, Math.round(h * d));
-        if (ww > 0 && hh > 0) g.drawImage(this.bg, X, Y, ww, hh, X, Y, ww, hh);
-      };
-      blit(0, 0, mid.x0, H);
-      blit(mid.x1, 0, W - mid.x1, H);
-      blit(mid.x0, 0, mid.x1 - mid.x0, mid.y0);
-      blit(mid.x0, mid.y1, mid.x1 - mid.x0, H - mid.y1);
+      g.fillStyle = 'rgba(10,10,10,0.62)';
+      g.fillRect(0, 0, Math.round(mid.x0 * d), this.c.height);
+      g.fillRect(Math.round(mid.x1 * d), 0, this.c.width - Math.round(mid.x1 * d), this.c.height);
     }
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.font = FONT;
@@ -150,7 +146,7 @@ export class Viz {
       // stubs bridging the 2D panels to the 3D edges
       g.fillStyle = `rgba(244,243,238,${0.15 + 0.5 * S.gate})`;
       for (const [, y] of inPts) g.fillRect(inX + inW, Math.round(y), mid.x0 - inX - inW, 1);
-      for (let k = 0; k < 16; k++) {
+      for (let k = 0; k < n; k++) {
         g.fillStyle = S.out[k] > S.thr ? 'rgba(255,91,26,.8)' : `rgba(244,243,238,${0.08 + 0.4 * S.out[k]})`;
         g.fillRect(mid.x1, Math.round(rowY(k)), outX - 38 - mid.x1, 1);
       }
@@ -196,8 +192,25 @@ export class Viz {
     g.fillStyle = C.txt;
     g.fillText(S.chordLabel ? `chord ${S.chordLabel}` : '', rollX1, 16);
 
-    // ---- input thumbnail (ordered dither, motion in orange)
+    // ---- input: the 224² crop the network sees, greyscale, motion tinted orange
     const d = this.timg.data;
+    if (S.src) {
+      g.save();
+      g.imageSmoothingEnabled = true;
+      g.filter = 'grayscale(1) contrast(1.15) brightness(0.9)';
+      g.drawImage(S.src, inX, inY, inW, thH);
+      g.restore();
+      if (S.motionMap) {
+        for (let i = 0; i < 3072; i++) {
+          const p = i * 4;
+          d[p] = 255; d[p + 1] = 91; d[p + 2] = 26; d[p + 3] = S.motionMap[i] ? 190 : 0;
+        }
+        this.tg.putImageData(this.timg, 0, 0);
+        const [mx, my, mw, mh] = S.motCrop || [0, 0, 64, 48];
+        g.imageSmoothingEnabled = true;
+        g.drawImage(this.thumb, mx, my, mw, mh, inX, inY, inW, thH);
+      }
+    } else {
     for (let y = 0; y < 48; y++) {
       for (let x = 0; x < 64; x++) {
         const i = y * 64 + x, p = i * 4;
@@ -212,6 +225,7 @@ export class Viz {
     this.tg.putImageData(this.timg, 0, 0);
     g.imageSmoothingEnabled = false;
     g.drawImage(this.thumb, inX, inY, inW, thH);
+    }
     g.strokeStyle = '#333'; g.lineWidth = 1;
     g.strokeRect(inX + 0.5, inY + 0.5, inW - 1, thH - 1);
     if (S.guide > 0.02 && S.gate > 0.05) {
@@ -324,10 +338,11 @@ export class Viz {
     }
 
     // ---- note neurons (meter + label), aligned with roll rows
-    const lastHit = new Float64Array(17).fill(-1);
+    const lastHit = new Float64Array(BASS + 1).fill(-1);
     for (const e of this.events) if (e.t0 <= now && e.t0 > lastHit[e.row]) lastHit[e.row] = e.t0;
     g.textAlign = 'left';
-    for (let k = 0; k < 16; k++) {
+    if (rowH < 12) g.font = '8px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
+    for (let k = 0; k < n; k++) {
       const y = rowY(k), a = S.out[k];
       const mh = Math.max(2, Math.min(6, rowH * 0.36));
       g.fillStyle = '#1c1c1c'; g.fillRect(outX - 38, y - mh / 2, 30, mh);
@@ -347,21 +362,22 @@ export class Viz {
       g.fillStyle = age < 0.25 ? '#0a0a0a' : S.chordRows[k] ? '#d8d7d2' : C.mid;
       g.fillText(S.rowLabels[k], outX + 4, y + 0.5);
     }
+    g.font = FONT;
     // bass label
-    const bAge = now - lastHit[16];
-    if (lastHit[16] > 0 && bAge < 0.25) {
+    const bAge = now - lastHit[BASS];
+    if (lastHit[BASS] > 0 && bAge < 0.25) {
       g.save(); g.globalAlpha = 1 - bAge / 0.25; g.fillStyle = C.blue;
       g.shadowColor = C.blue; g.shadowBlur = 12;
       g.fillRect(outX - 2, bassY - 7, 48, 14); g.restore();
     }
-    g.fillStyle = lastHit[16] > 0 && bAge < 0.25 ? '#0a0a0a' : S.bassOn ? C.blue : C.dim;
+    g.fillStyle = lastHit[BASS] > 0 && bAge < 0.25 ? '#0a0a0a' : S.bassOn ? C.blue : C.dim;
     g.fillText('bass', outX + 4, bassY + 0.5);
 
     // ---- roll
     const win = S.win;
     const rw = rollX1 - rollX0;
     const xOf = (t) => rollX1 - ((now - t) / win) * rw;
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < n; k++) {
       if (!S.chordRows[k]) continue;
       g.fillStyle = '#121212';
       g.fillRect(rollX0, rowY(k) - rowH / 2, rw, rowH);
@@ -380,12 +396,12 @@ export class Viz {
     while (firstLive < this.events.length && this.events[firstLive].t1 < cutoff) firstLive++;
     if (firstLive > 0) this.events.splice(0, firstLive);
     for (const e of this.events) {
-      if (e.t0 > now) continue;
+      if (e.t0 > now || (e.row !== BASS && e.row >= n)) continue;
       const x0 = Math.max(rollX0, xOf(e.t0));
       const x1 = Math.min(rollX1, xOf(Math.min(e.t1, now)));
       if (x1 <= x0) continue;
       const live = e.t1 > now;
-      if (e.row === 16) {
+      if (e.row === BASS) {
         g.fillStyle = live ? '#6f93ff' : C.blue;
         g.fillRect(x0, bassY - 4, Math.max(1.5, x1 - x0), 8);
       } else {

@@ -88,10 +88,10 @@ body {
   border-radius: 6px;
   overflow: hidden;
 }
-#gl, #viz { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#bgfx, #gl, #viz { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #gl { cursor: grab; }
 #gl:active { cursor: grabbing; }
-#viz { pointer-events: none; }
+#viz, #bgfx { pointer-events: none; }
 .scan {
   position: absolute; inset: 0; pointer-events: none;
   background:

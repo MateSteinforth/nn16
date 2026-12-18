@@ -27,6 +27,7 @@
 
   <section class="screen-bezel">
     <div class="screen" id="screen">
+      <canvas id="bgfx" aria-hidden="true"></canvas>
       <canvas id="gl" aria-label="3D visualization of the neural network and the notes it plays"></canvas>
       <canvas id="viz" aria-hidden="true"></canvas>
       <div class="scan" aria-hidden="true"></div>
@@ -124,7 +125,7 @@
   </section>
 
   <footer class="fine">
-    <span>move → mobilenet features → 16 note neurons → scale → midi</span>
+    <span>move → mobilenet layers → 4–32 note neurons → scale → midi · click a layer to hear it</span>
     <span>space play · m synth · c cam/pointer · 1–5 layer · ←/→ scale · esc panic · drag the screen to orbit · double-click a knob to reset</span>
   </footer>
 </main>

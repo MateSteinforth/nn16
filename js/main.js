@@ -1,10 +1,11 @@
 import { Net, N_OUT } from './net.js';
-import { Sequencer, SCALES, NOTE_NAMES, noteName } from './music.js';
+import { Sequencer, SCALES, SOURCES, NOTE_NAMES, noteName } from './music.js';
 import { Synth } from './synth.js';
 import { Midi } from './midi.js';
 import { Viz } from './viz.js';
 import { NetView3D } from './viz3d.js';
 import { setupKnob } from './ui.js';
+import { Scroller } from './scroller.js';
 
 const $ = (s) => document.querySelector(s);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -26,6 +27,7 @@ const save = () => { try { localStorage.setItem('nn16.v2', JSON.stringify(P)); }
 const brain = { out: new Float32Array(N_OUT), gate: 0 };
 // Network in 3D (Three.js) between 2D input + sequencer panels.
 // Falls back to the all-2D view if WebGL can't start.
+const scroller = new Scroller($('#bgfx'));
 let net3d = null, viz;
 try { net3d = new NetView3D($('#gl')); viz = new Viz($('#viz'), { network: false }); }
 catch (e) { console.warn('3d view unavailable, using 2d', e); $('#gl').remove(); viz = new Viz($('#viz')); }
@@ -44,6 +46,7 @@ const gray = new Uint8Array(64 * 48);
 const prevGray = new Uint8Array(64 * 48);
 const motionMap = new Uint8Array(64 * 48);
 let motion = 0, cx = 0.5;
+let motCrop = [0, 0, 64, 48];
 const ptr = { x: 0.5, y: 0.5 };
 const trail = [];
 
@@ -63,6 +66,8 @@ function drawSource(now) {
     sctx.save(); sctx.translate(224, 0); sctx.scale(-1, 1);
     sctx.drawImage(video, (vw - s) / 2, (vh - s) / 2, s, s, 0, 0, 224, 224);
     sctx.restore();
+    // where the square network crop sits inside the 64×48 motion frame
+    motCrop = [((vw - s) / 2 / vw) * 64, ((vh - s) / 2 / vh) * 48, (s / vw) * 64, (s / vh) * 48];
     mctx.save(); mctx.translate(64, 0); mctx.scale(-1, 1);
     mctx.drawImage(video, 0, 0, vw, vh, 0, 0, 64, 48);
     mctx.restore();
@@ -81,6 +86,7 @@ function drawSource(now) {
       g.beginPath(); g.arc(p.x, p.y, 6 + a * 22, 0, 7); g.fill();
     });
     mctx.drawImage(srcCanvas, 0, 0, 64, 48);
+    motCrop = [0, 0, 64, 48];
     return true;
   }
   return false;
@@ -109,14 +115,16 @@ function updateBrain() {
   const gateT = clamp(((motion - 0.004) * sensK) / 0.05, 0, 1);
   brain.gate += (gateT > brain.gate ? 0.35 : 0.04) * (gateT - brain.gate);
   const guide = net.ready ? P.guide : 1;
+  const nN = SOURCES[P.source].n;
   const alpha = lerp(0.55, 0.18, P.simplify);
   // soft on/off: modest movement opens the full range, stillness = silence
   const knee = Math.pow(clamp(brain.gate / 0.3, 0, 1), 0.7);
-  for (let k = 0; k < N_OUT; k++) {
+  for (let k = nN; k < N_OUT; k++) brain.out[k] = 0;
+  for (let k = 0; k < nN; k++) {
     // ~25% of neurons sit above threshold while you move.
     const netT = net.ready ? sigmoid(2.2 * net.outZ[k] - 0.8) : 0;
     // "guide": horizontal motion position steers pitch (left = low).
-    const gauss = Math.exp(-((k / 15 - cx) ** 2) / (2 * 0.09 * 0.09));
+    const gauss = Math.exp(-((k / (nN - 1) - cx) ** 2) / (2 * 0.09 * 0.09));
     const steer = Math.max(0.5 * netT, gauss * (0.6 + 0.4 * netT));
     const mix = (1 - guide) * netT + guide * steer;
     const target = clamp(mix, 0, 1) * knee;
@@ -138,7 +146,7 @@ function onEvent(e) {
 
 // ---------------------------------------------------------------- render loop
 let lastT = performance.now(), fps = 60, netMs = 0, idleT = 0;
-const fakeLayers = [16, 16, 20, 24].map((n, i) => ({ label: `pw·${['02', '05', '09', '13'][i]}`, ch: [32, 64, 128, 256][i], act: new Float32Array(n) }));
+const fakeLayers = [4, 8, 16, 32].map((n, i) => ({ label: `pw·${['02', '05', '09', '13'][i]}`, ch: [32, 64, 128, 256][i], act: new Float32Array(n) }));
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -162,7 +170,8 @@ function frame(now) {
     for (let k = 0; k < N_OUT; k++) brain.out[k] = 0.3 + 0.3 * Math.sin(idleT * 0.8 + k * 0.5);
   }
   const st = buildState();
-  if (net3d) st.netLabels = net3d.draw(st, viz.layout(st.layers));
+  scroller.draw(st.top);
+  if (net3d) st.netLabels = net3d.draw(st, viz.layout(st.layers, st.nNotes));
   viz.draw(st);
 }
 
@@ -173,7 +182,8 @@ function buildState() {
   for (let i = hist.length - 1; i >= 0; i--) if (hist[i][1] <= at) { curStep = hist[i][0] % 16; break; }
   const s = seq || shadowSeq;
   const rowLabels = [], chordRows = [];
-  for (let k = 0; k < N_OUT; k++) {
+  const nN = SOURCES[P.source].n;
+  for (let k = 0; k < nN; k++) {
     rowLabels.push(noteName(s.midiOf(k)));
     chordRows.push(s.isChordTone(s.degOf(k)));
   }
@@ -181,6 +191,8 @@ function buildState() {
   return {
     now: at,
     gray: mode ? gray : null,
+    src: mode ? srcCanvas : null,
+    motCrop,
     motionMap: mode ? motionMap : null,
     layers: net.ready ? net.layers : fakeLayers,
     fm: net.ready ? net.fm : null,
@@ -193,7 +205,8 @@ function buildState() {
     win: (16 * 60) / P.bpm,
     rowLabels, chordRows,
     chordLabel: seq ? seq.chordName() : '',
-    noteMap: net.ready ? net.noteMap : (P.source === 'mix' ? null : { layer: P.source, nodes: Array.from({ length: 16 }, (_, k) => k % fakeLayers[P.source].act.length) }),
+    nNotes: nN,
+    noteMap: net.ready ? net.noteMap : (P.source === 'mix' ? null : { layer: P.source, nodes: Array.from({ length: nN }, (_, k) => k) }),
     top: net.ready ? net.top : [],
     sourceDesc: SOURCE_DESC[P.source],
     bpm: P.bpm,
@@ -212,12 +225,13 @@ const shadowSeq = new Sequencer({ currentTime: 0 }, brain, () => {});
 
 // ---------------------------------------------------------------- note source
 const SOURCE_DESC = {
-  mix: 'mix · each note is a random blend of 32 deep channels (pw·09 + pw·13)',
-  0: 'pw·02 · early layer: edges, colour contrast, orientation · 1 channel = 1 note',
-  1: 'pw·05 · lower-mid: textures, corners, repeating patterns · 1 channel = 1 note',
-  2: 'pw·09 · upper-mid: shapes and object parts · 1 channel = 1 note',
-  3: 'pw·13 · deepest: object-level features used to classify · 1 channel = 1 note',
+  mix: 'mix · 16 notes, each a random blend of 32 deep channels (pw·09 + pw·13)',
+  0: 'pw·02 · early: edges, colour contrast · 4 channels → 4 notes, one voice, slow',
+  1: 'pw·05 · textures, corners, patterns · 8 channels → 8 notes, sparse',
+  2: 'pw·09 · shapes and object parts · 16 channels → 16 notes, busier',
+  3: 'pw·13 · deepest, object-level · 32 channels → 32 notes, dense and polyphonic',
 };
+if (net3d) net3d.onPick = (li) => { P.source = li; apply(); };   // click a layer in 3D
 document.querySelectorAll('#source .key').forEach((b) => b.addEventListener('click', () => {
   P.source = b.dataset.src === 'mix' ? 'mix' : +b.dataset.src;
   apply();
@@ -229,11 +243,13 @@ function apply() {
     if (!s) continue;
     s.bpm = P.bpm; s.simplify = P.simplify; s.scale = SCALES[P.scale][1];
     s.root = P.root; s.octave = P.octave; s.bassOn = P.bass;
+    s.nNotes = SOURCES[P.source].n; s.complexity = SOURCES[P.source].complexity;
   }
   if (synth) {
     synth.setBpm(P.bpm); synth.setTone(P.tone); synth.setVolume(P.vol); synth.setMuted(!P.audio);
   }
   midi.leadCh = P.leadCh; midi.bassCh = P.bassCh;
+  if (net.source !== P.source) viz.events.length = 0;   // rows mean different notes now
   net.setSource(P.source);
   document.querySelectorAll('#source .key').forEach((b) => b.setAttribute('aria-pressed', String(String(P.source) === b.dataset.src)));
   $('#source-desc').textContent = SOURCE_DESC[P.source];

@@ -13,8 +13,8 @@ import { OutputPass } from '../vendor/three/examples/jsm/postprocessing/OutputPa
 const LAYER_COL = [0x3d6cff, 0x22c07a, 0xf4f3ee, 0xff6fb5].map((h) => new THREE.Color(h));
 const LAYER_X = [-3.3, -1.1, 1.1, 3.3];
 const SP = 0.62;
-const GRID = { 12: [3, 4], 16: [4, 4], 20: [4, 5], 24: [4, 6] };   // [cols (z), rows (y)]
-const NET_W = 8.6, NET_H = 4.6;                                   // world extent to fit in view
+const GRID = { 4: [2, 2], 8: [2, 4], 16: [4, 4], 32: [4, 8] };     // [cols (z), rows (y)]
+const NET_W = 8.6, NET_H = 5.8;                                   // world extent to fit in view
 
 function rng(seed) {
   let a = seed;
@@ -29,12 +29,9 @@ function rng(seed) {
 export class NetView3D {
   constructor(canvas) {
     this.canvas = canvas;
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }));
-    r.setClearColor(0x0a0a0a, 1);
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' }));
+    r.setClearColor(0x000000, 0);   // transparent: the scroller canvas shows through
     this.scene = new THREE.Scene();
-    // set via scene.background (not just clear color) so it survives the
-    // linear → sRGB output pass without turning grey
-    this.scene.background = new THREE.Color(0x0a0a0a);
     this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
     this.target = new THREE.Vector3(0, 0, 0);
     this.dist = 16;
@@ -48,12 +45,39 @@ export class NetView3D {
     c.minAzimuthAngle = -1.3; c.maxAzimuthAngle = 1.3;
     c.rotateSpeed = 0.6;
     this.lastUser = -1e9; this.dragging = false;
+    this.onPick = null;          // (layerIndex) => void, set by main
+    this.ray = new THREE.Raycaster();
+    this.ptr = new THREE.Vector2();
+    let down = null;
+    canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+    canvas.addEventListener('pointerup', (e) => {
+      if (!down) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      const quick = performance.now() - down.t < 500;
+      down = null;
+      if (moved < 6 && quick) {
+        const li = this.pick(e);
+        if (li >= 0 && this.onPick) this.onPick(li);
+      }
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.buttons) return;
+      canvas.style.cursor = this.pick(e) >= 0 ? 'pointer' : '';
+    });
     c.addEventListener('start', () => { this.dragging = true; this.lastUser = performance.now(); });
     c.addEventListener('end', () => { this.dragging = false; this.lastUser = performance.now(); });
 
     this.composer = new EffectComposer(r);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.25, 0.92));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.25, 0.92);
+    // add glow to colour only and leave alpha alone, so the canvas stays
+    // transparent and the background scroller shows through
+    const bm = bloom.blendMaterial;
+    bm.blending = THREE.CustomBlending;
+    bm.blendEquation = THREE.AddEquation;
+    bm.blendSrc = THREE.OneFactor; bm.blendDst = THREE.OneFactor;
+    bm.blendSrcAlpha = THREE.ZeroFactor; bm.blendDstAlpha = THREE.OneFactor;
+    this.composer.addPass(bloom);
     this.composer.addPass(new OutputPass());
 
     this.M = new THREE.Matrix4(); this.V = new THREE.Vector3(); this.SC = new THREE.Vector3();
@@ -117,7 +141,7 @@ export class NetView3D {
     const selMat = new THREE.LineBasicMaterial({ color: new THREE.Color(0xff5b1a).multiplyScalar(0.9) });
     this.selLayer = noteMap ? noteMap.layer : -1;
     const sphere = new THREE.SphereGeometry(0.11, 16, 12);
-    this.pos = []; this.meshes = []; this.tops = [];
+    this.pos = []; this.meshes = []; this.tops = []; this.hit = [];
     layers.forEach((L, li) => {
       const n = L.act.length;
       const [cols, rows] = GRID[n] || [Math.ceil(Math.sqrt(n)), Math.ceil(n / Math.ceil(Math.sqrt(n)))];
@@ -137,6 +161,13 @@ export class NetView3D {
         new THREE.Vector3(x, -hy, -hz), new THREE.Vector3(x, hy, -hz), new THREE.Vector3(x, hy, hz), new THREE.Vector3(x, -hy, hz),
       ]), li === this.selLayer ? selMat : frameMat));
       this.tops.push(new THREE.Vector3(x, hy + 0.5, 0));
+      // invisible hit box so the whole layer is clickable
+      const hb = new THREE.Mesh(new THREE.BoxGeometry(0.7, hy * 2 + 0.3, hz * 2 + 0.3),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
+      hb.position.set(x, 0, 0);
+      hb.userData.layer = li;
+      S.add(hb);
+      this.hit.push(hb);
     });
 
     // edges: 'in' (2D input panel → L1), 'hid' (L → L+1), 'out' (L4 → 2D note meters)
@@ -149,7 +180,7 @@ export class NetView3D {
     }
     if (noteMap) {
       // one dedicated wire per note, straight from its channel in the chosen layer
-      for (let k = 0; k < 16; k++) segs.push({ kind: 'map', li: noteMap.layer, s: noteMap.nodes[k], t: k });
+      noteMap.nodes.forEach((s, k) => segs.push({ kind: 'map', li: noteMap.layer, s, t: k }));
     } else {
       const lastN = this.pos[layers.length - 1].length;
       for (let k = 0; k < 16; k++) for (let e = 0; e < 3; e++) segs.push({ kind: 'out', li: layers.length - 1, s: Math.floor(R() * lastN), t: k });
@@ -170,6 +201,16 @@ export class NetView3D {
     }));
     this.edges.frustumCulled = false;
     S.add(this.edges);
+  }
+
+  // Which layer (0..3) is under the pointer, or -1.
+  pick(e) {
+    if (!this.hit) return -1;
+    const r = this.canvas.getBoundingClientRect();
+    this.ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.ray.setFromCamera(this.ptr, this.camera);
+    const hits = this.ray.intersectObjects(this.hit, false);
+    return hits.length ? hits[0].object.userData.layer : -1;
   }
 
   // Screen point → world point at the same camera distance as `ref`.

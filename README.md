@@ -35,6 +35,8 @@ webcam ─► motion + 224² frame ─► MobileNet v1 (α 0.25, TF.js/WebGL)
   - bass rhythm, from a syncopated pattern down to whole notes
 - **Notes from** picks which layer drives the 16 note neurons. `02`, `05`, `09` and `13` map one channel of that layer to each note, and the 3D view draws a wire from each of those channels to its note. `mix` uses a random blend of deep channels.
 - **Model sees** shows the network's original output: its top-5 ImageNet guesses (1,000 everyday object classes). The music never uses this output; it's shown so you can compare what the model was built to do with what its inner layers are doing.
+- **Layer size = musical complexity.** Each layer shows nodes in proportion to its real channel count (4 / 8 / 16 / 32 for 32 / 64 / 128 / 256 channels) and plays that many notes. pw·02 plays four chord tones with one slow voice; pw·13 plays 32 notes over about 4 octaves, with up to six voices on 16ths. Click a layer in the 3D view, or press 1–5, to switch.
+- The input panel shows the exact 224×224 crop the network receives. Behind everything, a 90s-demo sine scroller spells out the classifier's current top guess.
 - **Guide** (off by default) blends the raw network output with where you move horizontally (left = low notes), so the network becomes playable.
 - **Sens** sets how much movement opens the motion gate. When you're still, it goes quiet.
 - **Tone** sets the synth's filter brightness.
@@ -77,6 +79,7 @@ Click **midi out → enable**, then pick a port. Lead and bass go out on separat
 | `js/synth.js` | WebAudio preview synth |
 | `js/midi.js` | Web MIDI output |
 | `js/viz3d.js` | Three.js network view (middle of the screen) |
+| `js/scroller.js` | background sine scroller with the top ImageNet guess |
 | `js/viz.js` | 2D input panel + note neurons + piano roll (also the all-2D fallback) |
 | `js/main.js` | camera/pointer input, render loop, UI wiring |
 | `vendor/` | TF.js 4.22, Three.js r170 (self-hosted) |

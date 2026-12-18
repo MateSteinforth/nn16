@@ -58,6 +58,13 @@ export class Synth {
     this.bassBus.connect(this.out);
     const bassRev = ctx.createGain(); bassRev.gain.value = 0.12;
     this.bassBus.connect(bassRev).connect(this.revIn);
+
+    // pad bus: mostly wet, slow movement
+    this.padBus = ctx.createGain(); this.padBus.gain.value = 0.11;
+    this.padBus.connect(this.out);
+    const padRev = ctx.createGain(); padRev.gain.value = 0.9;
+    this.padBus.connect(padRev).connect(this.revIn);
+    this.padBus.connect(this.delayIn);
   }
 
   setBpm(bpm) { this.delay.delayTime.setTargetAtTime((60 / bpm) * 0.75, this.ctx.currentTime, 0.05); }
@@ -73,37 +80,68 @@ export class Synth {
     };
   }
 
+  // warm pluck: triangle + soft saw, gentle low-pass that closes quickly
   lead(midi, vel, t, dur) {
     if (![midi, vel, t, dur].every(Number.isFinite)) return;
-    if (this.voices > 16) return;
+    if (this.voices > 20) return;
     const ctx = this.ctx, f = mtof(midi), v = vel / 127;
-    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), o3 = ctx.createOscillator();
-    o1.type = o2.type = 'sawtooth'; o3.type = 'square';
-    o1.frequency.value = o2.frequency.value = f; o3.frequency.value = f / 2;
-    o1.detune.value = -8; o2.detune.value = 8;
-    const sub = ctx.createGain(); sub.gain.value = 0.22;
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+    o1.type = 'triangle'; o2.type = 'sawtooth';
+    o1.frequency.value = f; o2.frequency.value = f; o2.detune.value = 6;
+    const sawG = ctx.createGain(); sawG.gain.value = 0.35;
 
     const filt = ctx.createBiquadFilter();
-    filt.type = 'lowpass'; filt.Q.value = 5;
-    const base = 280 + this.tone * this.tone * 5200;
-    const peak = Math.min(16000, base * (1.6 + 3 * v));
-    filt.frequency.setValueAtTime(peak, t);
-    filt.frequency.exponentialRampToValueAtTime(Math.max(base, 80), t + 0.28);
+    filt.type = 'lowpass'; filt.Q.value = 0.8;
+    const base = 500 + this.tone * this.tone * 2600;
+    filt.frequency.setValueAtTime(Math.min(12000, base * (2 + 2.5 * v)), t);
+    filt.frequency.exponentialRampToValueAtTime(base, t + 0.35);
 
     const vca = ctx.createGain();
     vca.gain.setValueAtTime(0, t);
-    vca.gain.linearRampToValueAtTime(v * 0.9, t + 0.006);
-    vca.gain.setTargetAtTime(v * 0.55, t + 0.006, 0.12);
-    vca.gain.setTargetAtTime(0, t + dur, 0.08);
+    vca.gain.linearRampToValueAtTime(v * 0.8, t + 0.012);
+    vca.gain.setTargetAtTime(v * 0.32, t + 0.012, 0.22);
+    vca.gain.setTargetAtTime(0, t + dur, 0.18);
 
     const pan = ctx.createStereoPanner();
-    pan.pan.value = (((midi % 12) / 11) - 0.5) * 0.6;
+    pan.pan.value = (((midi % 12) / 11) - 0.5) * 0.7;
 
-    o1.connect(filt); o2.connect(filt); o3.connect(sub).connect(filt);
+    o1.connect(filt); o2.connect(sawG).connect(filt);
     filt.connect(vca).connect(pan).connect(this.leadBus);
-    const end = t + dur + 0.6;
-    for (const o of [o1, o2, o3]) { o.start(t); o.stop(end); }
-    this._track([o1, o2, o3, sub, filt, vca, pan], o1);
+    const end = t + dur + 1.0;
+    o1.start(t); o2.start(t); o1.stop(end); o2.stop(end);
+    this._track([o1, o2, sawG, filt, vca, pan], o1);
+  }
+
+  // pad chord: per note two detuned saws + a sine, dark filter, slow swell
+  pad(notes, vel, t, dur) {
+    if (!Array.isArray(notes) || ![vel, t, dur].every(Number.isFinite)) return;
+    const ctx = this.ctx, v = vel / 127;
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'lowpass'; filt.Q.value = 0.6;
+    const cut = 380 + this.tone * 1500;
+    filt.frequency.setValueAtTime(cut * 0.6, t);
+    filt.frequency.linearRampToValueAtTime(cut, t + Math.min(2, dur * 0.4));
+    const vca = ctx.createGain();
+    vca.gain.setValueAtTime(0, t);
+    vca.gain.linearRampToValueAtTime(v * 0.5, t + Math.min(0.9, dur * 0.25));
+    vca.gain.setTargetAtTime(0, t + dur, 0.6);
+    filt.connect(vca).connect(this.padBus);
+    const end = t + dur + 3;
+    const nodes = [filt, vca];
+    let first = null;
+    for (const m of notes) {
+      if (!Number.isFinite(m)) continue;
+      const f = mtof(m);
+      for (const [type, det, g] of [['sawtooth', -9, 0.3], ['sawtooth', 9, 0.3], ['sine', 0, 0.5]]) {
+        const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = det;
+        const gn = ctx.createGain(); gn.gain.value = g / Math.sqrt(notes.length);
+        o.connect(gn).connect(filt);
+        o.start(t); o.stop(end);
+        nodes.push(o, gn);
+        if (!first) first = o;
+      }
+    }
+    if (first) this._track(nodes, first);
   }
 
   bass(midi, vel, t, dur) {
@@ -113,11 +151,11 @@ export class Synth {
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
     o1.type = 'sawtooth'; o2.type = 'sine';
     o1.frequency.value = f; o2.frequency.value = f;
-    const mix = ctx.createGain(); mix.gain.value = 0.5;
+    const mix = ctx.createGain(); mix.gain.value = 0.22;   // mostly sine: round and warm
 
     const filt = ctx.createBiquadFilter();
-    filt.type = 'lowpass'; filt.Q.value = 3;
-    const base = 160 + this.tone * 900;
+    filt.type = 'lowpass'; filt.Q.value = 1.2;
+    const base = 140 + this.tone * 500;
     filt.frequency.setValueAtTime(base * 2.6, t);
     filt.frequency.exponentialRampToValueAtTime(base, t + 0.18);
 

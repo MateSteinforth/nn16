@@ -6,6 +6,7 @@ export class Midi {
     this.port = null;
     this.leadCh = 0;
     this.bassCh = 1;
+    this.padCh = 2;
     this.onchange = null;
   }
 
@@ -38,7 +39,7 @@ export class Midi {
     if (!this.port) return;
     try {
       if (typeof this.port.clear === 'function') this.port.clear();
-      for (const ch of new Set([this.leadCh, this.bassCh])) {
+      for (const ch of new Set([this.leadCh, this.bassCh, this.padCh])) {
         this.port.send([0xB0 | ch, 123, 0]);
         this.port.send([0xB0 | ch, 120, 0]);
       }

@@ -53,10 +53,11 @@
         <button class="key key-square" id="play" aria-label="Play / stop (space)"><span class="glyph" id="play-glyph">▶</span></button>
         <button class="key key-square toggle" id="audio" aria-pressed="true" aria-label="Built-in synth on/off (M)"><span class="glyph">♪</span><i class="kled"></i></button>
         <button class="key key-square toggle" id="bass" aria-pressed="true" aria-label="Bass voice on/off"><span class="glyph">B</span><i class="kled"></i></button>
+        <button class="key key-square toggle" id="pad" aria-pressed="true" aria-label="Pad chords on/off"><span class="glyph">♫</span><i class="kled"></i></button>
         <button class="key key-square toggle" id="input" aria-pressed="false" aria-label="Input: camera or pointer (C to switch)"><span class="glyph" id="input-glyph">◉</span><i class="kled"></i></button>
         <button class="key key-square" id="panic" aria-label="All notes off (Esc)"><span class="glyph">✕</span></button>
       </div>
-      <div class="key-caps"><span>play</span><span>synth</span><span>bass</span><span id="input-cap">input</span><span>panic</span></div>
+      <div class="key-caps"><span>play</span><span>synth</span><span>bass</span><span>pad</span><span id="input-cap">input</span><span>panic</span></div>
     </div>
 
     <div class="cell encoders">
@@ -120,6 +121,7 @@
       <div class="row row-tight">
         <label class="mini">lead ch <select id="ch-lead" class="sel sel-ch"></select></label>
         <label class="mini">bass ch <select id="ch-bass" class="sel sel-ch"></select></label>
+        <label class="mini">pad ch <select id="ch-pad" class="sel sel-ch"></select></label>
       </div>
     </div>
   </section>

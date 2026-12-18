@@ -89,7 +89,7 @@ export class Viz {
     const inX = pad, inY = Math.max(top + 6, (top + bot) / 2 - inH / 2);
 
     const outX = Math.round(W * (W < 900 ? 0.64 : 0.56));
-    const rollX0 = outX + 52, rollX1 = W - pad;
+    const rollX0 = outX + 20, rollX1 = W - pad;
     const rTop = top + 2, rBot = bot - 24;
     const rowH = (rBot - rTop) / n;
     const rowY = (k) => rBot - (k + 0.5) * rowH;
@@ -153,44 +153,7 @@ export class Viz {
     }
     if (this.network) this.buildEdges(counts);
 
-    // ---- headers
-    g.fillStyle = C.mid;
-    g.textAlign = 'left';
-    g.fillText('input', inX, 16);
-    g.textAlign = 'center';
-    if (this.network) {
-      layers.forEach((L, i) => {
-        g.fillStyle = C.mid; g.fillText(L.label, colX[i], 16);
-        g.fillStyle = C.dim; g.fillText(`${L.ch}ch`, colX[i], 28);
-      });
-    } else if (S.netLabels) {
-      for (const l of S.netLabels) {
-        g.fillStyle = l.selected ? C.orange : C.mid; g.fillText(l.label, l.x, l.y - 6);
-        g.fillStyle = l.selected ? C.orange : C.dim; g.fillText(l.selected ? `${l.ch}ch → notes` : `${l.ch}ch`, l.x, l.y + 6);
-      }
-      const mcx = (mid.x0 + mid.x1) / 2;
-      g.fillStyle = C.dim; g.fillText('drag to orbit', mcx, mid.y1 - 8);
-      // headline: what the original classifier thinks it sees
-      if (S.top && S.top.length) {
-        g.font = '600 15px "Helvetica Neue", Helvetica, Arial, sans-serif';
-        g.fillStyle = C.hi;
-        g.fillText(`“${S.top[0][0]}”  ${Math.round(S.top[0][1] * 100)}%`, mcx, mid.y0 + 20);
-        g.font = FONT;
-        g.fillStyle = C.mid; g.fillText('the model\'s original job: name the object', mcx, mid.y0 + 38);
-      }
-      if (S.sourceDesc) {
-        g.fillStyle = C.txt;
-        let d = `notes ← ${S.sourceDesc.split(' · ')[0]} · ${S.noteMap ? 'one channel per note' : 'random blend'}`;
-        while (d.length > 4 && g.measureText(d).width > mid.x1 - mid.x0 - 16) d = d.slice(0, -2) + '…';
-        g.fillText(d, mcx, mid.y1 - 24);
-      }
-    }
-    g.fillStyle = C.mid; g.fillText('notes', outX + 12, 16);
-    g.textAlign = 'left';
-    g.fillText('roll · 4 bars', rollX0, 16);
-    g.textAlign = 'right';
-    g.fillStyle = C.txt;
-    g.fillText(S.chordLabel ? `chord ${S.chordLabel}` : '', rollX1, 16);
+    // (no on-screen labels: the screen keeps only the top-5 readout)
 
     // ---- input: the 224² crop the network sees, greyscale, motion tinted orange
     const d = this.timg.data;
@@ -267,12 +230,9 @@ export class Viz {
       g.strokeRect(x + 0.5, fmY + 0.5, fmS - 1, fmS - 1);
     }
     g.textAlign = 'left'; g.fillStyle = C.dim;
-    g.fillText('pw·02 maps', inX, fmY + fmS + 10);
 
     // ---- the model's own output: ImageNet top-5
     const cy0 = fmY + fmS + 32;
-    g.fillStyle = C.mid;
-    g.fillText('model sees · imagenet top 5', inX, cy0);
     const top5 = S.top || [];
     const maxP = Math.max(0.05, top5.length ? top5[0][1] : 0);
     for (let i = 0; i < 5; i++) {
@@ -356,11 +316,11 @@ export class Viz {
         g.globalAlpha = 1 - age / 0.25;
         g.shadowColor = C.orange; g.shadowBlur = 12;
         g.fillStyle = C.orange;
-        g.fillRect(outX - 2, y - rowH * 0.4, 48, rowH * 0.8);
+        const q = Math.max(3, Math.min(10, rowH * 0.7));
+        g.fillRect(outX + 2, y - q / 2, q, q);
         g.restore();
       }
       g.fillStyle = age < 0.25 ? '#0a0a0a' : S.chordRows[k] ? '#d8d7d2' : C.mid;
-      g.fillText(S.rowLabels[k], outX + 4, y + 0.5);
     }
     g.font = FONT;
     // bass label
@@ -368,10 +328,9 @@ export class Viz {
     if (lastHit[BASS] > 0 && bAge < 0.25) {
       g.save(); g.globalAlpha = 1 - bAge / 0.25; g.fillStyle = C.blue;
       g.shadowColor = C.blue; g.shadowBlur = 12;
-      g.fillRect(outX - 2, bassY - 7, 48, 14); g.restore();
+      g.fillRect(outX + 2, bassY - 5, 10, 10); g.restore();
     }
     g.fillStyle = lastHit[BASS] > 0 && bAge < 0.25 ? '#0a0a0a' : S.bassOn ? C.blue : C.dim;
-    g.fillText('bass', outX + 4, bassY + 0.5);
 
     // ---- roll
     const win = S.win;
@@ -424,9 +383,7 @@ export class Viz {
     }
     g.textAlign = 'left';
     g.fillStyle = C.txt;
-    g.fillText(`${S.bpm} bpm   ${S.rootName} ${S.scaleName}   simplify ${Math.round(S.simplify * 100)}%`, pad + 16 * 11 + 12, fy + 0.5);
     g.textAlign = 'right';
     g.fillStyle = C.dim;
-    g.fillText(S.perf, W - pad, fy + 0.5);
   }
 }

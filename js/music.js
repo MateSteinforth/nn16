@@ -59,6 +59,8 @@ export class Sequencer {
     this.lastFire = new Int32Array(32).fill(-9999);
     this.chord = 0;
     this.lastLeadDeg = null;
+    this.padOn = true;
+    this.voicing = null;     // last pad chord (MIDI notes) for voice leading
   }
 
   get stepDur() { return 60 / this.bpm / 4; }
@@ -145,7 +147,10 @@ export class Sequencer {
 
     const s = this.sEff();
     const chordBars = s > 0.6 ? 2 : 1;
-    if (step % (16 * chordBars) === 0) this.pickChord();
+    if (step % (16 * chordBars) === 0) {
+      this.pickChord();
+      if (this.padOn) this.padTick(t, 16 * chordBars * this.stepDur);
+    }
     if (this.bassOn) this.bassTick(step, t, s);
     this.leadTick(step, t, s);
   }
@@ -223,6 +228,37 @@ export class Sequencer {
     }
     if (midi === null) return;
     this.onEvent({ voice: 'bass', time: t, dur, midi, vel: bs % 8 === 0 ? 100 : 82, row: -1 });
+  }
+
+  // Lush pad: the current chord as stacked scale-thirds (7ths, 9ths; quartal
+  // colours in pentatonic scales), each voice moved to the nearest octave of
+  // the previous chord so the harmony glides instead of jumping.
+  padTick(t, dur) {
+    if (this.brain.gate < 0.05) { this.voicing = null; return; }
+    const tones = 3 + Math.round(this.complexity * 2);          // triad … 9th chord
+    const base = this.rootBase() - 12;                           // around C3–C5
+    const pcs = [];
+    for (let i = 0; i < tones; i++) pcs.push(this.degToMidi(this.chord + 2 * i, base));
+    let notes;
+    if (!this.voicing) {
+      notes = pcs.slice();
+    } else {
+      // move each tone to the octave closest to the previous voicing's centre
+      const centre = this.voicing.reduce((a, b) => a + b, 0) / this.voicing.length;
+      notes = pcs.map((m) => {
+        let best = m, bd = Infinity;
+        for (let o = -24; o <= 24; o += 12) { const d = Math.abs(m + o - centre); if (d < bd) { bd = d; best = m + o; } }
+        return best;
+      });
+      notes[0] = Math.min(...notes) === notes[0] ? notes[0] : notes[0] - 12;   // keep the root at the bottom
+    }
+    // keep the chord's centre in a warm mid register (≈ D3–F#4) so it can't drift away
+    let mean = notes.reduce((a, b) => a + b, 0) / notes.length;
+    while (mean < 52) { notes = notes.map((m) => m + 12); mean += 12; }
+    while (mean > 66) { notes = notes.map((m) => m - 12); mean -= 12; }
+    notes = [...new Set(notes.map((m) => Math.max(40, Math.min(84, m))))].sort((a, b) => a - b);
+    this.voicing = notes;
+    this.onEvent({ voice: 'pad', time: t, dur: dur * 0.98, notes, vel: 70, row: -2 });
   }
 
   pickChord() {

@@ -15,7 +15,7 @@ const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
   bpm: 96, sens: 0.5, guide: 0, tone: 0.5, simplify: 0.55, vol: 0.8, source: 3,
-  scale: 0, root: 9, octave: 0, bass: true, audio: true, leadCh: 0, bassCh: 1,
+  scale: 0, root: 9, octave: 0, bass: true, pad: true, audio: true, leadCh: 0, bassCh: 1, padCh: 2,
 };
 let P = { ...DEFAULTS };
 try { P = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('nn16.v2') || '{}') }; } catch (_) { /* ignore */ }
@@ -135,13 +135,18 @@ function updateBrain() {
 
 // ---------------------------------------------------------------- events → sound
 function onEvent(e) {
-  if (synth && P.audio) synth[e.voice](e.midi, e.vel, e.time, e.dur);
+  if (synth && P.audio) {
+    if (e.voice === 'pad') synth.pad(e.notes, e.vel, e.time, e.dur);
+    else synth[e.voice](e.midi, e.vel, e.time, e.dur);
+  }
   if (midi.port) {
     const lat = ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
     const ts = performance.now() + (e.time - ctx.currentTime) * 1000 + lat;
-    midi.note(e.voice === 'lead' ? P.leadCh : P.bassCh, e.midi, e.vel, ts, e.dur * 1000);
+    if (e.voice === 'pad') for (const m of e.notes) midi.note(P.padCh, m, e.vel, ts, e.dur * 1000);
+    else midi.note(e.voice === 'lead' ? P.leadCh : P.bassCh, e.midi, e.vel, ts, e.dur * 1000);
   }
-  viz.addEvent(e);
+  if (e.voice !== 'pad') viz.addEvent(e);
+  else if (window.nn16) { const a = (window.nn16.pads = window.nn16.pads || []); a.push(e.notes); if (a.length > 20) a.shift(); }
 }
 
 // ---------------------------------------------------------------- render loop
@@ -242,13 +247,13 @@ function apply() {
   for (const s of [seq, shadowSeq]) {
     if (!s) continue;
     s.bpm = P.bpm; s.simplify = P.simplify; s.scale = SCALES[P.scale][1];
-    s.root = P.root; s.octave = P.octave; s.bassOn = P.bass;
+    s.root = P.root; s.octave = P.octave; s.bassOn = P.bass; s.padOn = P.pad;
     s.nNotes = SOURCES[P.source].n; s.complexity = SOURCES[P.source].complexity;
   }
   if (synth) {
     synth.setBpm(P.bpm); synth.setTone(P.tone); synth.setVolume(P.vol); synth.setMuted(!P.audio);
   }
-  midi.leadCh = P.leadCh; midi.bassCh = P.bassCh;
+  midi.leadCh = P.leadCh; midi.bassCh = P.bassCh; midi.padCh = P.padCh;
   if (net.source !== P.source) viz.events.length = 0;   // rows mean different notes now
   net.setSource(P.source);
   document.querySelectorAll('#source .key').forEach((b) => b.setAttribute('aria-pressed', String(String(P.source) === b.dataset.src)));
@@ -258,6 +263,7 @@ function apply() {
   $('#simplify-val').textContent = `${Math.round(P.simplify * 100)}%`;
   $('#audio').setAttribute('aria-pressed', P.audio);
   $('#bass').setAttribute('aria-pressed', P.bass);
+  $('#pad').setAttribute('aria-pressed', P.pad);
   document.querySelectorAll('.pk').forEach((k) => {
     const sel = +k.dataset.pc === P.root;
     k.classList.toggle('sel', sel);
@@ -316,6 +322,7 @@ $('#scale-next').addEventListener('click', () => stepScale(1));
 $('#oct-down').addEventListener('click', () => { P.octave = Math.max(-2, P.octave - 1); apply(); });
 $('#oct-up').addEventListener('click', () => { P.octave = Math.min(2, P.octave + 1); apply(); });
 $('#bass').addEventListener('click', () => { P.bass = !P.bass; apply(); });
+$('#pad').addEventListener('click', () => { P.pad = !P.pad; apply(); });
 $('#audio').addEventListener('click', () => { P.audio = !P.audio; apply(); });
 $('#panic').addEventListener('click', panic);
 $('#play').addEventListener('click', togglePlay);
@@ -332,12 +339,14 @@ async function togglePlay() {
 }
 
 // MIDI
-for (const id of ['#ch-lead', '#ch-bass']) {
+for (const id of ['#ch-lead', '#ch-bass', '#ch-pad']) {
   const sel = $(id);
   for (let c = 0; c < 16; c++) sel.add(new Option(String(c + 1), c));
 }
 $('#ch-lead').value = P.leadCh;
 $('#ch-bass').value = P.bassCh;
+$('#ch-pad').value = P.padCh;
+$('#ch-pad').addEventListener('change', (e) => { midi.panic(); P.padCh = +e.target.value; apply(); });
 $('#ch-lead').addEventListener('change', (e) => { midi.panic(); P.leadCh = +e.target.value; apply(); });
 $('#ch-bass').addEventListener('change', (e) => { midi.panic(); P.bassCh = +e.target.value; apply(); });
 
